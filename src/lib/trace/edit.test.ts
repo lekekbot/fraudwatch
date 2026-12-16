@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addAddress, addAnnotation, addSteps, removeAddress, duplicateTrace, removeAnnotations, removeSteps, renameTrace, reorderAnnotation, setBranchHidden, setCanvasOptions, setDirection, setNodeStyle, setPositions, setScope, setServiceExpanded, updateAnnotation } from "./edit";
+import { addAddress, addAnnotation, addSteps, removeAddress, duplicateTrace, removeAnnotations, removeSteps, renameTrace, reorderAnnotation, setBranchHidden, setCanvasOptions, setDirection, setLineOptions, setNodeStyle, setPositions, setScope, setServiceExpanded, updateAnnotation } from "./edit";
 import { event, stepOf, trace } from "./testing";
 import { parseTrace } from "./storage";
 import { buildTraceView } from "./view";
@@ -75,5 +75,22 @@ describe("pure trace edits", () => {
     const linked = addSteps(placed, [zb], now);
     expect(removeAddress(linked, "Z", now).presentation.positions.Z).toEqual({ x: 500, y: 0 });
     expect(removeAddress(linked, "Z", now).steps).toEqual([zb]);
+  });
+
+  it("keeps a trace's own line choices, puts them back to the app default, and drops unknown values on load", () => {
+    const styled = setLineOptions(base(), { route: "elbow", arrow: "large" }, now);
+    expect(styled.presentation.lines).toEqual({ route: "elbow", arrow: "large" });
+    expect(setLineOptions(styled, { route: undefined }, now).presentation.lines).toEqual({ arrow: "large" });
+    expect(setLineOptions(setLineOptions(styled, { route: undefined }, now), { arrow: undefined }, now).presentation).not.toHaveProperty("lines");
+    const loaded = parseTrace({ ...styled, presentation: { ...styled.presentation, lines: { route: "zigzag", width: "thick", color: "blue" } } });
+    expect(loaded.ok && loaded.trace.presentation.lines).toEqual({ width: "thick", color: "blue" });
+  });
+
+  it("keeps free form as a canvas option, accepting only true", () => {
+    const free = setCanvasOptions(base(), { free: true, snap: false }, now);
+    const loaded = parseTrace(free);
+    expect(loaded.ok && loaded.trace.presentation.canvas).toEqual({ grid: false, snap: false, free: true });
+    const junk = parseTrace({ ...free, presentation: { ...free.presentation, canvas: { grid: false, snap: false, free: "yes" } } });
+    expect(junk.ok && junk.trace.presentation.canvas).toEqual({ grid: false, snap: false });
   });
 });

@@ -117,6 +117,28 @@ export function connectorPath(from: Point, to: Point, route: Route = "straight",
   return points.filter((p, i) => i === 0 || i === points.length - 1 || !((Math.abs(p.x - points[i - 1].x) < 0.01 && Math.abs(p.y - points[i - 1].y) < 0.01) || (Math.abs(points[i - 1].x - p.x) < 0.01 && Math.abs(p.x - points[i + 1].x) < 0.01) || (Math.abs(points[i - 1].y - p.y) < 0.01 && Math.abs(p.y - points[i + 1].y) < 0.01)));
 }
 
+/**
+ * A movement line between two nodes (centres and sizes), side to side along
+ * the dominant direction. Straight: direct, or bowed upward when it `returns`
+ * (the reverse of another line), so the pair don't overlap. Curved and elbow
+ * route as connectors do; a returning one leaves and enters on the
+ * perpendicular side for the same reason.
+ */
+export function movementPath(a: Point, b: Point, aSize: { width: number; height: number }, bSize: { width: number; height: number }, route: Route = "straight", returns = false): Point[] {
+  const dx = b.x - a.x, dy = b.y - a.y, across = Math.abs(dx) >= Math.abs(dy);
+  const sx = dx >= 0 ? 1 : -1, sy = dy >= 0 ? 1 : -1;
+  if (route !== "straight" && returns) {
+    const side: Side = across ? "n" : "e", box = (p: Point, s: { width: number; height: number }): Box => ({ x: p.x - s.width / 2, y: p.y - s.height / 2, ...s });
+    return connectorPath(sidePoint(box(a, aSize), side), sidePoint(box(b, bSize), side), route, side, side);
+  }
+  const from = across ? { x: a.x + sx * aSize.width / 2, y: a.y } : { x: a.x, y: a.y + sy * aSize.height / 2 };
+  const to = across ? { x: b.x - sx * bSize.width / 2, y: b.y } : { x: b.x, y: b.y - sy * bSize.height / 2 };
+  if (route !== "straight") return connectorPath(from, to, route, across ? (sx > 0 ? "e" : "w") : sy > 0 ? "s" : "n", across ? (sx > 0 ? "w" : "e") : sy > 0 ? "n" : "s");
+  if (!returns) return [from, to];
+  const c = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 - 36 };
+  return Array.from({ length: 17 }, (_, i) => { const t = i / 16, u = 1 - t; return { x: u * u * from.x + 2 * u * t * c.x + t * t * to.x, y: u * u * from.y + 2 * u * t * c.y + t * t * to.y }; });
+}
+
 const lengths = (path: readonly Point[]) => path.slice(1).map((p, i) => Math.hypot(p.x - path[i].x, p.y - path[i].y));
 
 /** The point a fraction `t` of the way along a path. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { annotationBox, borderPoint, connectorPath, connectorPoints, contains, fontFor, handleAt, MIN_NOTE, nearestSide, pointAlong, projectOnto, resizeBox, sidePoint, wrapText } from "./geometry";
+import { annotationBox, borderPoint, connectorPath, connectorPoints, contains, fontFor, handleAt, MIN_NOTE, movementPath, nearestSide, pointAlong, projectOnto, resizeBox, sidePoint, wrapText } from "./geometry";
 import { emptyPresentation } from "./presentation";
 import { isValidAnnotation } from "./storage";
 
@@ -47,6 +47,17 @@ describe("annotation geometry", () => {
     // East side to north side: one bend.
     expect(connectorPath({ x: 0, y: 0 }, { x: 100, y: 100 }, "elbow").length).toBeGreaterThan(2);
     expect(connectorPath({ x: 0, y: 0 }, { x: 100, y: 100 })).toEqual([{ x: 0, y: 0 }, { x: 100, y: 100 }]);
+  });
+
+  it("routes movement lines side to side, keeping a returning line apart", () => {
+    const size = { width: 100, height: 40 }, a = { x: 0, y: 0 }, b = { x: 300, y: 0 };
+    expect(movementPath(a, b, size, size)).toEqual([{ x: 50, y: 0 }, { x: 250, y: 0 }]);
+    const elbow = movementPath(a, { x: 300, y: 100 }, size, size, "elbow");
+    expect(elbow[0]).toEqual({ x: 50, y: 0 });
+    expect(elbow.at(-1)).toEqual({ x: 250, y: 100 });
+    for (let i = 1; i < elbow.length; i++) expect(elbow[i].x === elbow[i - 1].x || elbow[i].y === elbow[i - 1].y).toBe(true);
+    // The reverse line leaves from the top, never along the forward one.
+    for (const route of ["straight", "curved", "elbow"] as const) expect(Math.min(...movementPath(b, a, size, size, route, true).map((p) => p.y))).toBeLessThan(-10);
   });
 
   it("curves connectors out of and into the sides they attach to", () => {

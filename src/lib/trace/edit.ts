@@ -1,5 +1,5 @@
 import { MAX_HOPS, type Trace, type TraceDirection, type TraceScope, type TraceStep } from "./model";
-import { detachEnds, isColorKey, type Annotation, type NodeStyle, type Point } from "./presentation";
+import { detachEnds, isColorKey, type Annotation, type NodeStyle, type Point, type TraceLines } from "./presentation";
 import { isValidAnnotation } from "./storage";
 
 const stamp = (trace: Trace, change: Partial<Trace>, now = new Date()): Trace => ({ ...trace, ...change, updatedAt: now.toISOString() });
@@ -126,6 +126,14 @@ export function reorderAnnotation(trace: Trace, id: string, edge: "front" | "bac
 
 export function setCanvasOptions(trace: Trace, options: Partial<Trace["presentation"]["canvas"]>, now = new Date()): Trace {
   return stamp(trace, { presentation: { ...trace.presentation, canvas: { ...trace.presentation.canvas, ...options } } }, now);
+}
+
+/** Sets this trace's own line choices; `undefined` puts one back to the app-wide setting. */
+export function setLineOptions(trace: Trace, patch: { [K in keyof TraceLines]?: TraceLines[K] | undefined }, now = new Date()): Trace {
+  const lines = Object.fromEntries(Object.entries({ ...trace.presentation.lines, ...patch }).filter(([, value]) => value !== undefined)) as Partial<TraceLines>;
+  const presentation: Trace["presentation"] = { ...trace.presentation, lines };
+  if (!Object.keys(lines).length) delete presentation.lines;
+  return stamp(trace, { presentation }, now);
 }
 
 export function setServiceExpanded(trace: Trace, id: string, expanded: boolean, now = new Date()): Trace {

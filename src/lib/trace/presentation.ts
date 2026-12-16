@@ -25,6 +25,9 @@ export type FontSize = "s" | "m" | "l";
 export type TextAlign = "left" | "center" | "right";
 export type StrokeWidth = 1 | 2 | 4;
 export type Route = "straight" | "curved" | "elbow";
+/** How every line on a trace is drawn, movements and connectors alike. */
+export type TraceLines = { route: Route; width: "thin" | "normal" | "thick"; arrow: "small" | "medium" | "large"; color: ColorKey };
+export const LINE_OPTIONS = { route: ["straight", "curved", "elbow"], width: ["thin", "normal", "thick"], arrow: ["small", "medium", "large"], color: COLOR_KEYS } as const satisfies { [K in keyof TraceLines]: readonly TraceLines[K][] };
 
 /**
  * Where a user connector ends: an evidence node, another annotation, or a free
@@ -87,7 +90,10 @@ export type TracePresentation = {
   expandedServices: string[];
   /** Nodes whose downstream branch is hidden (Sprint 08). */
   hiddenBranches: string[];
-  canvas: { grid: boolean; snap: boolean };
+  /** `free`: move without smart alignment guides or grid snapping. */
+  canvas: { grid: boolean; snap: boolean; free?: boolean };
+  /** This trace's own line choices; anything unset follows the app-wide Trace lines settings. */
+  lines?: Partial<TraceLines>;
 };
 
 export const emptyPresentation = (): TracePresentation => ({

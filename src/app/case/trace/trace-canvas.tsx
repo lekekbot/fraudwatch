@@ -2,13 +2,13 @@
 
 import { select } from "d3-selection";
 import { type ZoomBehavior, type ZoomTransform, zoom, zoomIdentity } from "d3-zoom";
-import { AlignCenterHorizontalIcon, AlignCenterVerticalIcon, AlignEndHorizontalIcon, AlignEndVerticalIcon, AlignHorizontalDistributeCenterIcon, AlignStartHorizontalIcon, AlignStartVerticalIcon, AlignVerticalDistributeCenterIcon, GroupIcon, UngroupIcon, UnlockIcon, AlignCenterIcon, AlignLeftIcon, AlignRightIcon, CornerDownRightIcon, MoveHorizontalIcon, MoveRightIcon, MoveUpRightIcon, TypeIcon, BringToFrontIcon, ChevronDownIcon, CopyIcon, SendToBackIcon, Trash2Icon, ChevronUpIcon, CircleIcon, FrameIcon, Grid3x3Icon, LockIcon, MagnetIcon, MinusIcon, MousePointer2Icon, NetworkIcon, PlusIcon, SlashIcon, SplineIcon, SquareIcon, StickyNoteIcon } from "lucide-react";
+import { AlignCenterHorizontalIcon, AlignCenterVerticalIcon, AlignEndHorizontalIcon, AlignEndVerticalIcon, AlignHorizontalDistributeCenterIcon, AlignStartHorizontalIcon, AlignStartVerticalIcon, AlignVerticalDistributeCenterIcon, GroupIcon, UngroupIcon, UnlockIcon, AlignCenterIcon, AlignLeftIcon, AlignRightIcon, CornerDownRightIcon, MoveHorizontalIcon, MoveRightIcon, MoveUpRightIcon, TypeIcon, BringToFrontIcon, ChevronDownIcon, CopyIcon, SendToBackIcon, Trash2Icon, ChevronUpIcon, CircleIcon, FrameIcon, Grid3x3Icon, LockIcon, MagnetIcon, MinusIcon, MousePointer2Icon, MoveIcon, NetworkIcon, PlusIcon, SlashIcon, SplineIcon, SquareIcon, StickyNoteIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { branchDirection, focusPath, type HiddenBranches } from "@/lib/trace/branches";
 import { alignDeltas, type AlignMode, boundsOf, boxFrom, distributeDeltas, type Guide, snapToGuides } from "@/lib/trace/canvas-ops";
-import { annotationBox, type Box, connectorPath, connectorPoints, contains, type Font, fontFor, handleAt, LABEL_FONT, MIN_NOTE, MIN_SHAPE, nearestSide, pointAlong, projectOnto, resizeBox, HANDLES, type Handle, sidePoint, wrapText } from "@/lib/trace/geometry";
+import { annotationBox, type Box, connectorPath, connectorPoints, contains, type Font, fontFor, handleAt, LABEL_FONT, MIN_NOTE, MIN_SHAPE, movementPath, nearestSide, pointAlong, projectOnto, resizeBox, HANDLES, type Handle, sidePoint, wrapText } from "@/lib/trace/geometry";
 import type { Names } from "@/lib/labels/labels";
 import { graphWheelAction } from "@/lib/gestures";
 import type { AddressState } from "@/lib/case/address-state";
@@ -16,7 +16,7 @@ import type { BoundaryKind, TraceStep } from "@/lib/trace/model";
 import { ICON_KEYS, ICONS, type IconKey } from "@/lib/trace/icons";
 import { snap, tidyLayout, TRACE_SPACING } from "@/lib/trace/layout";
 import { resolveEnd } from "@/lib/trace/presentation";
-import { COLOR_KEYS, SIDES, type Side, type Annotation, type AnnotationEnd, type ColorKey, type NodeStyle, type Point, type TracePresentation } from "@/lib/trace/presentation";
+import { COLOR_KEYS, SIDES, type Route, type StrokeWidth, type Side, type Annotation, type AnnotationEnd, type ColorKey, type NodeStyle, type Point, type TraceLines, type TracePresentation } from "@/lib/trace/presentation";
 import type { TraceEdge, TraceNode, TraceView } from "@/lib/trace/view";
 import { compactAmount } from "../asset-format";
 import { onThemeChange, readPalette, sizeCanvas } from "../canvas";
@@ -107,16 +107,13 @@ const nodeSize = (node: TraceNode, p: TracePresentation) => {
   return { width: WIDTH * scale, height: HEIGHT * scale };
 };
 
-function edgeEnds(a: Point, b: Point, aw: number, bw: number, ah: number, bh: number) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const side = dx >= 0 ? 1 : -1;
-  if (Math.abs(dx) >= Math.abs(dy)) return { from: { x: a.x + side * aw / 2, y: a.y }, to: { x: b.x - side * bw / 2, y: b.y } };
-  const down = dy >= 0 ? 1 : -1;
-  return { from: { x: a.x, y: a.y + down * ah / 2 }, to: { x: b.x, y: b.y - down * bh / 2 } };
-}
+/** Line widths in screen pixels, and arrowhead scale, for the trace's line settings. */
+const LINE_PX: Record<TraceLines["width"], number> = { thin: 1, normal: 1.5, thick: 3 };
+const ARROW_SCALE: Record<TraceLines["arrow"], number> = { small: 0.7, medium: 1, large: 1.5 };
+/** The connector width step that matches each trace line width, for the quick toolbar. */
+const WIDTH_STEP: Record<TraceLines["width"], 1 | 2> = { thin: 1, normal: 1, thick: 2 };
 
-export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selection, initialTransform, onTransform, view, hidden, onBranchHidden, presentation, steps, names, stateOf, assetText, onMove, onOptions, onSelection, onCandidateDirection, onStartAtNode, onMapWallet, onRemoveEvidence, onAddAnnotation, onUpdateAnnotation, onRemoveAnnotations, onAddAnnotations, onReorder, onNodeStyles }: {
+export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selection, initialTransform, onTransform, view, hidden, onBranchHidden, presentation, lines, steps, names, stateOf, assetText, onMove, onOptions, onSelection, onCandidateDirection, onStartAtNode, onMapWallet, onRemoveEvidence, onAddAnnotation, onUpdateAnnotation, onRemoveAnnotations, onAddAnnotations, onReorder, onNodeStyles }: {
   /** Trace-level controls placed at the start and end of the floating toolbar, and a top-left overlay. */
   toolbarStart?: React.ReactNode; toolbarEnd?: React.ReactNode; overlay?: React.ReactNode;
   /** Receives the canvas element, for snapshots. */
@@ -124,7 +121,9 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
   /** Restored when returning to this trace from another view. */
   /** Owned by the trace view, so it can select things too (a newly placed wallet). */
   selection: TraceSelection; initialTransform?: { x: number; y: number; k: number }; onTransform?: (t: { x: number; y: number; k: number }) => void;
-  view: TraceView; hidden: Pick<HiddenBranches, "counts" | "anchors">; onBranchHidden: (id: string, hidden: boolean) => void; presentation: TracePresentation; steps: readonly TraceStep[]; names: Names;
+  view: TraceView; hidden: Pick<HiddenBranches, "counts" | "anchors">; onBranchHidden: (id: string, hidden: boolean) => void; presentation: TracePresentation;
+  /** How lines are drawn: the trace's own choices over the app-wide settings. */
+  lines: TraceLines; steps: readonly TraceStep[]; names: Names;
   stateOf: (address: string) => AddressState;
   assetText: (assetId: string, amount: string) => string;
   /** Positions, annotation changes and node style changes made together (one undo step). */
@@ -162,6 +161,13 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
   const onTransformRef = useRef(onTransform);
   useEffect(() => { onTransformRef.current = onTransform; });
   const [tool, setTool] = useState<Tool>("select");
+  /** How the Arrow tool draws, picked from its toolbar menu; kept while the trace view is open. Route unset follows the trace's lines. */
+  const [arrowStyle, setArrowStyle] = useState<{ route?: Route; lineStyle: "solid" | "dashed"; arrow: "end" | "both"; strokeWidth: StrokeWidth }>({ lineStyle: "dashed", arrow: "end", strokeWidth: 2 });
+  /** The style a new line starts with: from a connection dot, the Connector tool, or the Arrow tool. */
+  const newLine = (): Pick<Extract<Annotation, { kind: "connector" }>, "arrow" | "color" | "lineStyle" | "strokeWidth" | "route"> =>
+    tool === "select" ? { arrow: "end", color: "default", lineStyle: "solid" }
+    : tool === "arrow" ? { arrow: arrowStyle.arrow, color: "default", strokeWidth: arrowStyle.strokeWidth, ...(arrowStyle.lineStyle === "solid" ? { lineStyle: "solid" as const } : {}), ...(arrowStyle.route ? { route: arrowStyle.route } : {}) }
+    : { arrow: "none", color: "default" };
   const [editing, setEditing] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const [editScreen, setEditScreen] = useState<{ x: number; y: number; width: number; height: number; scale: number } | null>(null);
@@ -254,7 +260,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
     const points = connectorPoints(item, layout, connectorBox);
     if (!points) return null;
     const side = (end: AnnotationEnd) => (end.kind === "point" ? null : end.side ?? null);
-    return connectorPath(points.from, points.to, item.route, side(item.from), side(item.to));
+    return connectorPath(points.from, points.to, item.route ?? lines.route, side(item.from), side(item.to));
   };
   /** A connector label's drag handle: just under the label, so it never covers the text. */
   const labelHandle = (path: Point[], item: Extract<Annotation, { kind: "connector" }>) => { const at = pointAlong(path, item.labelAt ?? 0.5); return { x: at.x, y: at.y + 9 + 7 / transformRef.current.k }; };
@@ -312,6 +318,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx || !size.width || !size.height) return;
     const palette = readPalette(canvas, { bg: "--background", fg: "--foreground", card: "--card", border: "--border", muted: "--muted-foreground", primary: "--primary", warn: "--destructive", accent: "--accent", amber: "--tone-lookalike", bridge: "--tone-bridge", burn: "--tone-burn", defi: "--tone-defi", guide: "--tone-nft", red: "--color-red-500", orange: "--color-orange-500", yellow: "--color-yellow-500", green: "--color-green-500", teal: "--color-teal-500", blue: "--color-blue-500", purple: "--color-purple-500", pink: "--color-pink-500", gray: "--color-gray-500" });
+    const lineColor = lines.color === "default" ? palette.muted : palette[lines.color];
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, size.width, size.height);
@@ -346,15 +353,15 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
     for (const annotation of annotations) {
       if (annotation.kind === "note") continue;
       const color = annotation.kind === "connector" ? annotation.color : annotation.stroke;
-      ctx.strokeStyle = color === "default" ? palette.muted : palette[color];
+      ctx.strokeStyle = color !== "default" ? palette[color] : annotation.kind === "connector" ? lineColor : palette.muted;
       ctx.lineWidth = ((selection.annotations.includes(annotation.id) ? 1.5 : 0) + (annotation.strokeWidth ?? 1) * 1.5) / t.k;
       if (annotation.kind === "connector") {
         const path = pathOf(annotation, drawing);
         if (!path) continue;
-        ctx.lineWidth = ((selection.annotations.includes(annotation.id) ? 1.5 : 0) + (annotation.strokeWidth ?? 1) * 1.5) / t.k;
+        ctx.lineWidth = ((selection.annotations.includes(annotation.id) ? 1.5 : 0) + (annotation.strokeWidth ? annotation.strokeWidth * 1.5 : LINE_PX[lines.width])) / t.k;
         ctx.setLineDash(annotation.lineStyle === "solid" ? [] : [6 / t.k, 4 / t.k]); ctx.lineJoin = "round";
         ctx.beginPath(); ctx.moveTo(path[0].x, path[0].y); for (const q of path.slice(1)) ctx.lineTo(q.x, q.y); ctx.stroke(); ctx.setLineDash([]);
-        const arrow = (at: Point, from: Point) => { const angle = Math.atan2(at.y - from.y, at.x - from.x), size = (10 + 3 * (annotation.strokeWidth ?? 1)) / t.k; ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(at.x - size * Math.cos(angle - 0.45), at.y - size * Math.sin(angle - 0.45)); ctx.lineTo(at.x - size * Math.cos(angle + 0.45), at.y - size * Math.sin(angle + 0.45)); ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); };
+        const arrow = (at: Point, from: Point) => { const angle = Math.atan2(at.y - from.y, at.x - from.x), size = (10 + 3 * (annotation.strokeWidth ?? WIDTH_STEP[lines.width])) * ARROW_SCALE[lines.arrow] / t.k; ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(at.x - size * Math.cos(angle - 0.45), at.y - size * Math.sin(angle - 0.45)); ctx.lineTo(at.x - size * Math.cos(angle + 0.45), at.y - size * Math.sin(angle + 0.45)); ctx.closePath(); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); };
         if (annotation.arrow === "end" || annotation.arrow === "both") arrow(path[path.length - 1], path[path.length - 2]);
         if (annotation.arrow === "both") arrow(path[0], path[1]);
         if (annotation.label && editing !== annotation.id) {
@@ -394,26 +401,25 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
     for (const edge of view.edges) {
       const a = positions[edge.from], b = positions[edge.to];
       if (!a || !b || (Math.max(a.x, b.x) < minX - 200 || Math.min(a.x, b.x) > maxX + 200 || Math.max(a.y, b.y) < minY - 100 || Math.min(a.y, b.y) > maxY + 100)) continue;
-      const fromSize = nodeSize(nodeById.get(edge.from)!, presentation), toSize = nodeSize(nodeById.get(edge.to)!, presentation);
-      const ends = edgeEnds(a, b, fromSize.width, toSize.width, fromSize.height, toSize.height);
-      const x = (ends.from.x + ends.to.x) / 2, y = (ends.from.y + ends.to.y) / 2;
-      const bend = edge.returns ? -36 : 0;
+      const path = movementPath(a, b, nodeSize(nodeById.get(edge.from)!, presentation), nodeSize(nodeById.get(edge.to)!, presentation), lines.route, edge.returns);
       const warn = edge.steps.some((id) => stale.has(id));
       const supporting = edge.steps.every((id) => { const s = stepById.get(id); return s?.kind === "movement" && SUPPORTING_ROLES.includes(s.ref.role ?? ""); });
       const active = selection.edges.includes(edge.id) || hover === edge.id;
       ctx.globalAlpha = (focus && !focus.edges.has(edge.id) ? 0.2 : 1) * (supporting && !active ? 0.6 : 1);
-      ctx.strokeStyle = warn ? palette.warn : active ? palette.fg : palette.muted;
-      ctx.lineWidth = (active ? 2.25 : supporting ? 1 : 1.5) / t.k;
-      ctx.beginPath(); ctx.moveTo(ends.from.x, ends.from.y); ctx.quadraticCurveTo(x, y + bend, ends.to.x, ends.to.y); ctx.stroke();
-      const angle = Math.atan2(ends.to.y - (y + bend), ends.to.x - x);
-      const arrow = Math.max(6, 8 / t.k);
+      ctx.strokeStyle = warn ? palette.warn : active ? palette.fg : lineColor;
+      ctx.lineWidth = (active ? LINE_PX[lines.width] + 0.75 : supporting ? LINE_PX[lines.width] * 0.67 : LINE_PX[lines.width]) / t.k;
+      ctx.lineJoin = "round";
+      ctx.beginPath(); ctx.moveTo(path[0].x, path[0].y); for (const q of path.slice(1)) ctx.lineTo(q.x, q.y); ctx.stroke();
+      const tip = path[path.length - 1], before = path[path.length - 2];
+      const angle = Math.atan2(tip.y - before.y, tip.x - before.x);
+      const arrow = Math.max(6, 8 / t.k) * ARROW_SCALE[lines.arrow];
       ctx.fillStyle = ctx.strokeStyle;
-      ctx.beginPath(); ctx.moveTo(ends.to.x, ends.to.y); ctx.lineTo(ends.to.x - arrow * Math.cos(angle - 0.45), ends.to.y - arrow * Math.sin(angle - 0.45)); ctx.lineTo(ends.to.x - arrow * Math.cos(angle + 0.45), ends.to.y - arrow * Math.sin(angle + 0.45)); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(tip.x, tip.y); ctx.lineTo(tip.x - arrow * Math.cos(angle - 0.45), tip.y - arrow * Math.sin(angle - 0.45)); ctx.lineTo(tip.x - arrow * Math.cos(angle + 0.45), tip.y - arrow * Math.sin(angle + 0.45)); ctx.closePath(); ctx.fill();
       if (t.k >= 0.55) {
         const label = edgeChip(edge);
         ctx.font = "500 11px ui-sans-serif, system-ui, sans-serif";
         // Past the middle, where lines fanning out of one node have spread apart.
-        const u = LABEL_AT, cx = (1 - u) ** 2 * ends.from.x + 2 * (1 - u) * u * x + u ** 2 * ends.to.x, cy = (1 - u) ** 2 * ends.from.y + 2 * (1 - u) * u * (y + bend) + u ** 2 * ends.to.y;
+        const { x: cx, y: cy } = pointAlong(path, LABEL_AT);
         const w = ctx.measureText(label).width + 12;
         ctx.fillStyle = palette.card; ctx.strokeStyle = active ? palette.fg : palette.border; ctx.lineWidth = 1 / t.k;
         ctx.beginPath(); ctx.roundRect(cx - w / 2, cy - 9, w, 18, 9); ctx.fill(); ctx.stroke();
@@ -589,15 +595,8 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
   const edgeAt = (p: Point) => view.edges.find((e) => {
     const a = positionsRef.current[e.from], b = positionsRef.current[e.to];
     if (!a || !b) return false;
-    const fromSize = nodeSize(nodeById.get(e.from)!, presentation), toSize = nodeSize(nodeById.get(e.to)!, presentation);
-    const ends = edgeEnds(a, b, fromSize.width, toSize.width, fromSize.height, toSize.height);
-    const control = { x: (ends.from.x + ends.to.x) / 2, y: (ends.from.y + ends.to.y) / 2 + (e.returns ? -28 : 0) };
-    for (let i = 0; i <= 20; i++) {
-      const t = i / 20, u = 1 - t;
-      const q = { x: u * u * ends.from.x + 2 * u * t * control.x + t * t * ends.to.x, y: u * u * ends.from.y + 2 * u * t * control.y + t * t * ends.to.y };
-      if (Math.hypot(p.x - q.x, p.y - q.y) < 10 / transformRef.current.k) return true;
-    }
-    return false;
+    const path = movementPath(a, b, nodeSize(nodeById.get(e.from)!, presentation), nodeSize(nodeById.get(e.to)!, presentation), lines.route, e.returns);
+    return projectOnto(path, p).distance < 10 / transformRef.current.k;
   });
   const annotationAt = (p: Point) => [...presentation.annotations].reverse().find((item) => {
     if (item.kind !== "connector") {
@@ -671,7 +670,8 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
     const annotation = note ?? annotationAt(p), node = nodeAt(p);
     return annotation && (annotation.kind === "note" || !node) ? { kind: "annotation", id: annotation.id } : node ? { kind: "node", id: node.id } : null;
   };
-  const begin = (event: React.PointerEvent<HTMLCanvasElement>, drag: Drag) => { dragRef.current = drag; setDragging(true); event.currentTarget.setPointerCapture(event.pointerId); };
+  // Hover (outline and card) is off for the whole drag; the next pointer move after it brings it back.
+  const begin = (event: React.PointerEvent<HTMLCanvasElement>, drag: Drag) => { dragRef.current = drag; setDragging(true); setHover(null); event.currentTarget.setPointerCapture(event.pointerId); };
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.pointerType === "touch" || event.button !== 0 || spaceRef.current) return;
@@ -737,7 +737,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
       let delta = raw;
       guidesRef.current = [];
       // Smart guides line edges and centres up with everything else, unless the grid is snapping (or Ctrl/⌘ is held).
-      if (!presentation.canvas.snap && !event.metaKey && !event.ctrlKey) {
+      if (!presentation.canvas.snap && !presentation.canvas.free && !event.metaKey && !event.ctrlKey) {
         const moving = new Set([...Object.keys(drag.nodes), ...drag.items.map((a) => a.id)]);
         const startBoxes = [...Object.keys(drag.nodes).map((id) => { const b = nodeBox(id); const at = positionsRef.current[id], from = drag.nodes[id]; return b && { ...b, x: b.x - at.x + from.x, y: b.y - at.y + from.y }; }), ...drag.items.map(itemBox)].filter((b): b is Box => !!b);
         const bounds = boundsOf(startBoxes);
@@ -758,7 +758,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
       }
     } else if (drag.kind === "connector-end") draftsRef.current = new Map([[drag.annotation.id, { ...drag.annotation, [drag.end]: endAt(p) }]]);
     else if (drag.kind === "label") { const path = pathOf(drag.annotation); if (path) draftsRef.current = new Map([[drag.annotation.id, { ...drag.annotation, labelAt: Math.round(projectOnto(path, p).t * 1000) / 1000 }]]); }
-    else if (drag.kind === "create" && drag.from !== undefined) { const id = "draft-connector"; draftsRef.current = new Map([[id, { id, kind: "connector", from: drag.from, to: endAt(p), label: "", arrow: tool === "connector" ? "none" : "end", color: "gray", ...(tool === "select" ? { lineStyle: "solid" as const } : {}) }]]); }
+    else if (drag.kind === "create" && drag.from !== undefined) { const id = "draft-connector"; draftsRef.current = new Map([[id, { id, kind: "connector", from: drag.from, to: endAt(p), label: "", ...newLine() }]]); }
     else setMarquee({ a: drag.origin, b: p });
     requestDraw();
   };
@@ -790,10 +790,11 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
       if (draft) onUpdateAnnotation(draft.id, draft.kind === "connector" ? { from: draft.from, to: draft.to } : { at: presentation.canvas.snap ? snap(draft.at, GRID) : draft.at, width: draft.width, ...(draft.height !== undefined ? { height: draft.height } : {}) });
     } else if (drag.kind === "create") {
       const id = crypto.randomUUID(), to = endAt(p);
+      // A click with the Connector or Arrow tool, without dragging, draws nothing.
+      if ((tool === "connector" || tool === "arrow") && !drag.moved) return finish();
       // From a connection dot, keep the line only when it lands on another node or shape.
       if (tool === "select" && (to.kind === "point" || (drag.from?.kind !== "point" && to.id === drag.from?.id))) return finish();
-      if (drag.from && tool === "select") onAddAnnotation({ id, kind: "connector", from: drag.from, to, label: "", arrow: "end", color: "gray", lineStyle: "solid" });
-      else if (tool === "connector" || tool === "arrow") onAddAnnotation({ id, kind: "connector", from: drag.from ?? { kind: "point", at: drag.origin }, to: endAt(p), label: "", arrow: tool === "arrow" ? "end" : "none", color: "gray", ...(tool === "arrow" ? { strokeWidth: 2 as const } : {}) });
+      if (drag.from && (tool === "select" || tool === "connector" || tool === "arrow")) onAddAnnotation({ id, kind: "connector", from: drag.from, to, label: "", ...newLine() });
       else if (tool === "text") { const text: Annotation = { id, kind: "note", variant: "text", at: p, width: 220, height: 32, text: "", color: "default", fontSize: "l" }; onAddAnnotation(text); showEditor(text); }
       else if (tool === "note") { const note: Annotation = { id, kind: "note", at: p, width: 200, height: 96, text: "", color: "yellow" }; onAddAnnotation(note); showEditor(note); }
       else { const box = boxFrom(drag.origin, p); onAddAnnotation({ id, kind: "shape", shape: tool === "rect" ? "rect" : tool === "ellipse" ? "ellipse" : "frame", at: { x: box.x, y: box.y }, width: Math.max(80, box.width), height: Math.max(48, box.height), label: "", stroke: "gray", fill: "none" }); }
@@ -870,7 +871,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
   /** An icon dropped in the middle of the view, selected, ready to move or label (as in Canva). */
   const placeIcon = (icon: IconKey) => {
     const t = transformRef.current, centre = { x: (size.width / 2 - t.x) / t.k, y: (size.height / 2 - t.y) / t.k };
-    const item: Annotation = { id: crypto.randomUUID(), kind: "shape", shape: "icon", icon, at: { x: centre.x - 32, y: centre.y - 40 }, width: 64, height: 84, label: ICONS[icon].label, stroke: "default", fill: "none" };
+    const item: Annotation = { id: crypto.randomUUID(), kind: "shape", shape: "icon", icon, at: { x: centre.x - 32, y: centre.y - 32 }, width: 64, height: 64, label: "", stroke: "default", fill: "none" };
     onAddAnnotation(item);
     choose({ nodes: [], edges: [], annotations: [item.id] });
     canvasRef.current?.focus();
@@ -1025,11 +1026,11 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
         </>}
         {lined.length === chosen.length && <>
           <Divider />
-          <Choice label="Line width" value={sameOr(lined.map((a) => a.strokeWidth ?? 1))} options={[[1, <span key="1" className="block h-px w-4 bg-current" />], [2, <span key="2" className="block h-0.5 w-4 bg-current" />], [4, <span key="4" className="block h-1 w-4 bg-current" />]]} onPick={(strokeWidth) => patchAll(() => ({ strokeWidth }))} />
+          <Choice label="Line width" value={sameOr(lined.map((a) => a.strokeWidth ?? (a.kind === "connector" ? WIDTH_STEP[lines.width] : 1)))} options={[[1, <span key="1" className="block h-px w-4 bg-current" />], [2, <span key="2" className="block h-0.5 w-4 bg-current" />], [4, <span key="4" className="block h-1 w-4 bg-current" />]]} onPick={(strokeWidth) => patchAll(() => ({ strokeWidth }))} />
         </>}
         {connectors.length === chosen.length && <>
           <Choice label="Line style" value={sameOr(connectors.map((a) => a.lineStyle ?? "dashed"))} options={[["solid", <span key="s" className="block w-4 border-t-2 border-current" />], ["dashed", <span key="d" className="block w-4 border-t-2 border-dashed border-current" />]]} onPick={(lineStyle) => patchAll(() => ({ lineStyle }))} />
-          <Choice label="Route" value={sameOr(connectors.map((a) => a.route ?? "straight"))} options={[["straight", <SlashIcon key="s" />], ["curved", <SplineIcon key="c" />], ["elbow", <CornerDownRightIcon key="e" />]]} onPick={(route) => patchAll(() => ({ route }))} />
+          <Choice label="Route" value={sameOr(connectors.map((a) => a.route ?? lines.route))} options={[["straight", <SlashIcon key="s" />], ["curved", <SplineIcon key="c" />], ["elbow", <CornerDownRightIcon key="e" />]]} onPick={(route) => patchAll(() => ({ route }))} />
           <Choice label="Arrowheads" value={sameOr(connectors.map((a) => a.arrow))} options={[["none", <MinusIcon key="n" />], ["end", <MoveRightIcon key="e" />], ["both", <MoveHorizontalIcon key="b" />]]} onPick={(arrow) => patchAll(() => ({ arrow }))} />
         </>}
         <Divider />
@@ -1099,13 +1100,14 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
         <div className="pointer-events-auto mx-auto flex flex-wrap items-center justify-center gap-1 rounded-xl border bg-popover/95 p-1 shadow-lg backdrop-blur">
           {toolbarStart}
           {toolbarStart && <Divider />}
-          {TOOLS.map(({ tool: item, label, icon: Icon, key }) => <Button key={item} variant={tool === item ? "secondary" : "ghost"} size="icon-sm" aria-label={label} aria-pressed={tool === item} title={`${label} (${key})`} onClick={() => setTool(item)}><Icon /></Button>)}
+          {TOOLS.map(({ tool: item, label, icon: Icon, key }) => <Button key={item} variant={tool === item ? "secondary" : "ghost"} size="icon-sm" aria-label={label} aria-pressed={tool === item} title={`${label} (${key})`} onClick={() => setTool(item)}><Icon /></Button>).flatMap((button) => (button.key === "arrow" ? [<div key="arrow" className="flex items-center">{button}<ArrowMenu style={arrowStyle} route={arrowStyle.route ?? lines.route} onChange={(patch) => { setArrowStyle((current) => ({ ...current, ...patch })); setTool("arrow"); }} /></div>] : [button]))}
           <IconPicker onPick={placeIcon} />
           <Divider />
           <Button variant="ghost" size="icon-sm" aria-label="Tidy layout" title="Tidy layout: arrange by hops from the seed" onClick={() => { const placed = tidyLayout({ view, positions: positionsRef.current, obstacles: [], grid: presentation.canvas.snap ? GRID : null, spacing: TRACE_SPACING }); Object.assign(positionsRef.current, placed); onMove(placed); requestDraw(); }}><NetworkIcon /></Button>
           <Divider />
           <Button variant={presentation.canvas.grid ? "secondary" : "ghost"} size="icon-sm" aria-label="Grid" aria-pressed={presentation.canvas.grid} title="Show grid" onClick={() => onOptions({ grid: !presentation.canvas.grid })}><Grid3x3Icon /></Button>
-          <Button variant={presentation.canvas.snap ? "secondary" : "ghost"} size="icon-sm" aria-label="Snap to grid" aria-pressed={presentation.canvas.snap} title="Snap to grid" onClick={() => onOptions({ snap: !presentation.canvas.snap })}><MagnetIcon /></Button>
+          <Button variant={presentation.canvas.snap ? "secondary" : "ghost"} size="icon-sm" aria-label="Snap to grid" aria-pressed={presentation.canvas.snap} title="Snap to grid" onClick={() => onOptions({ snap: !presentation.canvas.snap, free: false })}><MagnetIcon /></Button>
+          <Button variant={presentation.canvas.free ? "secondary" : "ghost"} size="icon-sm" aria-label="Free form" aria-pressed={!!presentation.canvas.free} title="Free form: move without alignment guides or grid snapping" onClick={() => onOptions({ free: !presentation.canvas.free, snap: false })}><MoveIcon /></Button>
           <Divider />
           <ZoomMenu level={viewT.k} onFit={fit} onSelection={() => zoomTo(boundsOf(selectionBoxes()))} canSelection={selection.nodes.length + selection.annotations.length > 0} onZoom={zoomBy} />
           {toolbarEnd && <Divider />}
@@ -1205,6 +1207,20 @@ function Choice<T extends string | number>({ label, value, options, onPick }: { 
   </div>;
 }
 
+/** The Arrow tool's options: what the next arrows look like. */
+function ArrowMenu({ style, route, onChange }: { style: { lineStyle: "solid" | "dashed"; arrow: "end" | "both"; strokeWidth: StrokeWidth }; route: Route; onChange: (patch: { route?: Route; lineStyle?: "solid" | "dashed"; arrow?: "end" | "both"; strokeWidth?: StrokeWidth }) => void }) {
+  const row = (label: string, control: React.ReactNode) => <div className="flex items-center justify-between gap-3"><span className="text-xs text-muted-foreground">{label}</span>{control}</div>;
+  return <Popover>
+    <PopoverTrigger className="-ml-1.5 flex h-7 items-center rounded-md px-0.5 text-muted-foreground hover:bg-muted" aria-label="Arrow options" title="Arrow options"><ChevronDownIcon className="size-3" /></PopoverTrigger>
+    <PopoverContent align="center" className="grid w-64 gap-2 p-3">
+      {row("Shape", <Choice label="Arrow shape" value={route} options={[["straight", <SlashIcon key="s" />], ["curved", <SplineIcon key="c" />], ["elbow", <CornerDownRightIcon key="e" />]]} onPick={(value) => onChange({ route: value })} />)}
+      {row("Line", <Choice label="Arrow line" value={style.lineStyle} options={[["solid", <span key="s" className="block w-4 border-t-2 border-current" />], ["dashed", <span key="d" className="block w-4 border-t-2 border-dashed border-current" />]]} onPick={(value) => onChange({ lineStyle: value })} />)}
+      {row("Width", <Choice label="Arrow width" value={style.strokeWidth} options={[[1, <span key="1" className="block h-px w-4 bg-current" />], [2, <span key="2" className="block h-0.5 w-4 bg-current" />], [4, <span key="4" className="block h-1 w-4 bg-current" />]]} onPick={(value) => onChange({ strokeWidth: value })} />)}
+      {row("Heads", <Choice label="Arrowheads" value={style.arrow} options={[["end", <MoveRightIcon key="e" />], ["both", <MoveHorizontalIcon key="b" />]]} onPick={(value) => onChange({ arrow: value })} />)}
+    </PopoverContent>
+  </Popover>;
+}
+
 /** Align and distribute, as a popover of icon buttons. */
 function AlignMenu({ onAlign, onDistribute, canDistribute }: { onAlign: (mode: AlignMode) => void; onDistribute: (axis: "x" | "y") => void; canDistribute: boolean }) {
   const [open, setOpen] = useState(false);
@@ -1235,8 +1251,8 @@ function IconPicker({ onPick }: { onPick: (icon: IconKey) => void }) {
     <PopoverTrigger className="flex h-7 items-center gap-0.5 rounded-md px-1.5 hover:bg-muted [&_svg]:size-4" aria-label="Icons" title="Investigation icons"><IconGlyph icon="attacker" /><ChevronDownIcon className="size-3 text-muted-foreground" /></PopoverTrigger>
     <PopoverContent align="center" className="w-72 p-2">
       <p className="px-1 pb-2 text-xs text-muted-foreground">Icons are your annotations: they mark what you believe something is, not what the chain shows.</p>
-      <div className="grid grid-cols-4 gap-1">
-        {ICON_KEYS.map((key) => <button key={key} type="button" className="flex flex-col items-center gap-1 rounded-md p-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-6" onClick={() => { onPick(key); setOpen(false); }}><IconGlyph icon={key} /><span className="leading-tight">{ICONS[key].label}</span></button>)}
+      <div className="grid grid-cols-6 gap-1">
+        {ICON_KEYS.map((key) => <button key={key} type="button" aria-label={ICONS[key].label} title={ICONS[key].label} className="flex aspect-square items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:size-6" onClick={() => { onPick(key); setOpen(false); }}><IconGlyph icon={key} /></button>)}
       </div>
     </PopoverContent>
   </Popover>;

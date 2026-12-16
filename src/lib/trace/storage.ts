@@ -1,6 +1,6 @@
 import { isIconKey } from "./icons";
 import { MAX_HOPS, TRACE_SCHEMA_VERSION, movementKey, type MovementRef, type Trace, type TraceScope, type TraceSeed, type TraceStep } from "./model";
-import { COLOR_KEYS, emptyPresentation, SIDES, type Annotation, type Point, type TracePresentation } from "./presentation";
+import { COLOR_KEYS, emptyPresentation, LINE_OPTIONS, SIDES, type TraceLines, type Annotation, type Point, type TracePresentation } from "./presentation";
 
 export type LoadedTrace =
   | { ok: true; trace: Trace; migratedFrom?: number }
@@ -83,7 +83,11 @@ function presentation(value: unknown, pins: unknown): { clean: TracePresentation
   clean.annotations = rawAnnotations.filter((a, i): a is Annotation => i < 500 && isValidAnnotation(a));
   clean.expandedServices = Array.isArray(raw.expandedServices) ? raw.expandedServices.filter(nonempty) : [];
   clean.hiddenBranches = Array.isArray(raw.hiddenBranches) ? raw.hiddenBranches.filter(nonempty) : [];
-  if (record(raw.canvas)) clean.canvas = { grid: raw.canvas.grid === true, snap: raw.canvas.snap === true };
+  if (record(raw.canvas)) clean.canvas = { grid: raw.canvas.grid === true, snap: raw.canvas.snap === true, ...(raw.canvas.free === true ? { free: true } : {}) };
+  if (record(raw.lines)) {
+    const lines = raw.lines, kept = (Object.keys(LINE_OPTIONS) as (keyof TraceLines)[]).filter((key) => (LINE_OPTIONS[key] as readonly unknown[]).includes(lines[key]));
+    if (kept.length) clean.lines = Object.fromEntries(kept.map((key) => [key, lines[key]])) as Partial<TraceLines>;
+  }
   return { clean, invalid };
 }
 

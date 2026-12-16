@@ -16,7 +16,7 @@ import type { Names } from "@/lib/labels/labels";
 import { buildCasePath } from "@/lib/routing/case-path";
 import { isValidSolanaAddress } from "@/lib/solana/address";
 import { formatBaseUnits } from "@/lib/solana/amount";
-import { addAddress, addAnnotation, addSteps, removeAddress, removeAnnotations, removeInvalidItems, removeSteps, renameTrace, reorderAnnotation, setCanvasOptions, setDirection, setNodeStyle, setBranchHidden, setPositions, setScope, setServiceExpanded, updateAnnotation } from "@/lib/trace/edit";
+import { addAddress, addAnnotation, addSteps, removeAddress, removeAnnotations, removeInvalidItems, removeSteps, renameTrace, reorderAnnotation, setCanvasOptions, setLineOptions, setDirection, setNodeStyle, setBranchHidden, setPositions, setScope, setServiceExpanded, updateAnnotation } from "@/lib/trace/edit";
 import { hideBranches } from "@/lib/trace/branches";
 import { parseTraceImport, type TraceImport } from "@/lib/trace/export";
 import { emptyHistory, type History, push, redo, undo } from "@/lib/trace/history";
@@ -24,7 +24,8 @@ import { annotationBox } from "@/lib/trace/geometry";
 import { autoPlace, TRACE_SPACING } from "@/lib/trace/layout";
 import type { MovementRef, Trace, TraceSeed, TraceStep } from "@/lib/trace/model";
 import type { MovementIndex } from "@/lib/trace/movements";
-import { COLOR_KEYS, type Annotation, type ColorKey } from "@/lib/trace/presentation";
+import { COLOR_KEYS, LINE_OPTIONS, type Annotation, type ColorKey, type TraceLines } from "@/lib/trace/presentation";
+import { SETTING_COPY } from "@/components/setting-copy";
 import { buildTraceView, type TraceEvidence, type TraceView as TraceViewModel } from "@/lib/trace/view";
 import { assetLabel, type Assets } from "../asset-format";
 import { PanelSection, SidePanel } from "../panel";
@@ -59,7 +60,7 @@ function widens(steps: readonly TraceStep[], refs: readonly MovementRef[], direc
   return [...children].some(([node, set]) => set.size > MAX_CHILDREN && (before.get(node) ?? 0) <= MAX_CHILDREN);
 }
 
-export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedRange, hiddenReason, wallets, names, assets, observations, eventState, transactionOf, ui, renderAddressPanel, inspectorOpen, requestedSeed, onSeedHandled, onMapWallet, onOpenTransaction, onShowInGraph, loadStatus, loadError }: {
+export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedRange, hiddenReason, wallets, names, assets, observations, eventState, transactionOf, ui, renderAddressPanel, inspectorOpen, requestedSeed, onSeedHandled, onMapWallet, onOpenTransaction, onShowInGraph, lineDefaults, loadStatus, loadError }: {
   caseId: string; traceId: string | null; evidence: TraceEvidence; index: MovementIndex | null;
   caseRange: { start: string; end: string };
   loadedRange: (address: string) => { start: string; end: string } | null;
@@ -69,6 +70,8 @@ export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedR
   ui: TraceUiStore; renderAddressPanel: (address: string) => React.ReactNode;
   /** The shell's inspector toggle: with nothing selected, show the trace overview. */
   inspectorOpen: boolean;
+  /** The app-wide Trace lines settings; each trace can override them. */
+  lineDefaults: TraceLines;
   onShowInGraph: (label: string, signatures: string[]) => void; requestedSeed: TraceStartRequest | null; onSeedHandled: () => void;
   onMapWallet: (address: string) => void;
   onOpenTransaction: (signature: string, from: string | null, to: string | null) => void;
@@ -324,6 +327,7 @@ export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedR
         hidden={shown}
         onBranchHidden={(id, hidden) => persist((trace) => setBranchHidden(trace, id, hidden))}
         presentation={presentation}
+        lines={{ ...lineDefaults, ...active.presentation.lines }}
         steps={active.steps}
         names={names}
         stateOf={evidence.addressState}
@@ -360,7 +364,7 @@ export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedR
           <Button variant="ghost" size="icon-sm" aria-label="Export" title="Export JSON or PNG" onClick={() => setExportOpen(true)}><DownloadIcon /></Button>
         </>}
         overlay={<div className="flex flex-col items-start gap-1.5">
-          <TraceMenu name={active.name} onTraces={() => open(null)} onRename={rename} onDuplicate={() => void duplicate()} onNew={() => startDialog()} onImport={() => importRef.current?.click()} onExport={() => setExportOpen(true)} onDelete={() => void remove()} />
+          <TraceMenu name={active.name} onTraces={() => open(null)} onRename={rename} onDuplicate={() => void duplicate()} onNew={() => startDialog()} onImport={() => importRef.current?.click()} onExport={() => setExportOpen(true)} onDelete={() => void remove()} lines={active.presentation.lines ?? {}} lineDefaults={lineDefaults} onLines={(patch) => persist((trace) => setLineOptions(trace, patch))} />
           {(view.issues.length > 0 || invalid > 0) && <button type="button" className="flex items-center gap-1.5 rounded-lg border border-destructive/40 bg-popover/95 px-2.5 py-1 text-xs text-destructive shadow-sm backdrop-blur hover:bg-muted" onClick={() => { setSelection(NO_SELECTION); setAddressFocus(null); }} title="Show the issues in the inspector">
             <TriangleAlertIcon className="size-3.5" />{view.issues.length + invalid} issue{view.issues.length + invalid === 1 ? "" : "s"} to review
           </button>}
@@ -387,14 +391,18 @@ function NoteField({ label, value, onCommit }: { label: string; value: string; o
 }
 
 /** The trace's name as a menu: everything about the trace as a whole. */
-function TraceMenu({ name, onTraces, onRename, onDuplicate, onNew, onImport, onExport, onDelete }: Record<"onTraces" | "onRename" | "onDuplicate" | "onNew" | "onImport" | "onExport" | "onDelete", () => void> & { name: string }) {
+const LINE_SETTINGS = { route: "trace.lineRoute", width: "trace.lineWidth", arrow: "trace.arrowSize", color: "trace.lineColor" } as const;
+
+function TraceMenu({ name, onTraces, onRename, onDuplicate, onNew, onImport, onExport, onDelete, lines, lineDefaults, onLines }: Record<"onTraces" | "onRename" | "onDuplicate" | "onNew" | "onImport" | "onExport" | "onDelete", () => void> & {
+  name: string; lines: Partial<TraceLines>; lineDefaults: TraceLines; onLines: (patch: { [K in keyof TraceLines]?: TraceLines[K] | undefined }) => void;
+}) {
   const [open, setOpen] = useState(false);
   const item = (label: string, icon: React.ReactNode, run: () => void, destructive = false) => <button type="button" className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted [&_svg]:size-4 [&_svg]:text-muted-foreground ${destructive ? "text-destructive [&_svg]:text-destructive" : ""}`} onClick={() => { setOpen(false); run(); }}>{icon}{label}</button>;
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger className="flex max-w-72 items-center gap-1.5 rounded-xl border bg-popover/95 px-3 py-1.5 text-sm font-medium shadow-lg backdrop-blur hover:bg-muted">
       <WaypointsIcon className="size-4 shrink-0 text-muted-foreground" /><span className="truncate">{name}</span><ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
     </PopoverTrigger>
-    <PopoverContent align="start" className="w-56 p-1">
+    <PopoverContent align="start" className="w-72 p-1">
       {item("All traces", <ListIcon />, onTraces)}
       {item("New trace", <FilePlus2Icon />, onNew)}
       <div className="my-1 h-px bg-border" />
@@ -402,6 +410,21 @@ function TraceMenu({ name, onTraces, onRename, onDuplicate, onNew, onImport, onE
       {item("Duplicate", <CopyIcon />, onDuplicate)}
       {item("Export…", <DownloadIcon />, onExport)}
       {item("Import a trace…", <UploadIcon />, onImport)}
+      <div className="my-1 h-px bg-border" />
+      {/* This trace's lines; "App default" follows Settings › Trace lines. */}
+      <div className="grid grid-cols-[auto_1fr] items-center gap-x-2 gap-y-1 px-2 py-1.5 text-xs">
+        <span className="col-span-2 font-medium text-muted-foreground">Lines on this trace</span>
+        {(Object.keys(LINE_SETTINGS) as (keyof TraceLines)[]).map((key) => {
+          const copy = SETTING_COPY[LINE_SETTINGS[key]];
+          return <label key={key} className="contents">
+            <span className="text-muted-foreground">{copy.label}</span>
+            <select className={SELECT} value={lines[key] ?? ""} onChange={(e) => onLines({ [key]: e.target.value || undefined } as Partial<TraceLines>)}>
+              <option value="">App default ({copy.options[lineDefaults[key]]})</option>
+              {LINE_OPTIONS[key].map((value) => <option key={value} value={value}>{copy.options[value]}</option>)}
+            </select>
+          </label>;
+        })}
+      </div>
       <div className="my-1 h-px bg-border" />
       {item("Delete trace", <Trash2Icon />, onDelete, true)}
     </PopoverContent>
