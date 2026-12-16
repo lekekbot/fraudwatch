@@ -157,7 +157,8 @@ function primaryRole(category: EventCategory, action: string, sent: boolean, rec
   return "SIGNER";
 }
 
-const SUPPORTING = new Set<FlowRole | undefined>(["rent", "settlement"]);
+/** Movements that are evidence, not relationships: they never make a participant. */
+const NOT_PARTIES = new Set<FlowRole | undefined>(["rent", "settlement"]);
 
 function participantsOf(
   ctx: TransactionContext,
@@ -173,7 +174,7 @@ function participantsOf(
   // The side the reading was taken from; the fee payer unless the interpreter names someone else.
   const primary = actor ?? feePayer;
   // Rent and settlement movements are evidence, not relationships.
-  const flows = allFlows.filter((f) => !SUPPORTING.has(f.role));
+  const flows = allFlows.filter((f) => !NOT_PARTIES.has(f.role));
   const out: Participant[] = [];
   const add = (address: string | null, role: ParticipantRole) => {
     if (!address || infrastructure.has(address) || out.some((p) => p.address === address && p.role === role)) return;
@@ -185,18 +186,14 @@ function participantsOf(
     roled.add(primary);
   }
   const nft = nftCategory ? ctx.nft?.summary.nft : undefined;
+  if (detail) {
+    if (detail.buyer) { add(detail.buyer, "BUYER"); roled.add(detail.buyer); }
+    if (detail.seller) { add(detail.seller, "SELLER"); roled.add(detail.seller); }
+  }
   if (nft) {
     // The other side: seller of a buy, buyer of a sale, payee of a mint, the other end of a transfer.
     const partyRole: ParticipantRole =
       action === "BUY" ? "SELLER" : action === "SELL" ? "BUYER" : category === "NFT_TRADE" ? "TRADER" : action === "RECEIVE" ? "SENDER" : "RECEIVER";
-    for (const [address, role] of [
-      [detail?.buyer, "BUYER"],
-      [detail?.seller, "SELLER"],
-    ] as const) {
-      if (!address) continue;
-      add(address, role);
-      roled.add(address);
-    }
     if (nft.party && !infrastructure.has(nft.party) && !roled.has(nft.party)) add(nft.party, partyRole);
     for (const o of nft.others) {
       if (o.role === "royalty") add(o.address, "ROYALTY_RECIPIENT");
@@ -296,7 +293,11 @@ export function interpretTransaction(
   const seen = new Set<string>();
   const flows = reading.flows ?? ctx.flows;
   const infrastructure = [...ctx.resolution.infrastructure];
-  for (const extra of reading.infrastructure ?? []) if (!infrastructure.some((i) => i.address === extra.address)) infrastructure.push(extra);
+  for (const extra of reading.infrastructure ?? []) {
+    const index = infrastructure.findIndex((i) => i.address === extra.address);
+    if (index < 0) infrastructure.push(extra);
+    else if (infrastructure[index].role === "TOKEN_ACCOUNT") infrastructure[index] = extra;
+  }
 
   return [
     {

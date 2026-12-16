@@ -8,6 +8,8 @@
  * preferences existed, so nobody's view changes until they change a setting.
  */
 
+import { LINE_OPTIONS } from "@/lib/trace/presentation";
+
 /** global: one value for every case. case: a global default that a case may override. */
 export type Scope = "global" | "case";
 
@@ -49,6 +51,12 @@ export const SETTINGS = {
   "timeline.connectors": { values: ["always", "hover", "selected"], default: "always", scope: "case", preset: true },
   "timeline.programInteractions": { values: ["shown", "hidden"], default: "shown", scope: "case", preset: true },
   "timeline.nft": { values: ["shown", "hidden"], default: "shown", scope: "case" },
+
+  // Lines on every trace, movements and connectors alike; a trace can override each from its menu.
+  "trace.lineRoute": { values: LINE_OPTIONS.route, default: "straight", scope: "global" },
+  "trace.lineWidth": { values: LINE_OPTIONS.width, default: "normal", scope: "global" },
+  "trace.arrowSize": { values: LINE_OPTIONS.arrow, default: "medium", scope: "global" },
+  "trace.lineColor": { values: LINE_OPTIONS.color, default: "default", scope: "global" },
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;
@@ -62,7 +70,7 @@ export type PreferenceValues = { [K in SettingKey]?: SettingValue<K> };
 export const SETTING_KEYS = Object.keys(SETTINGS) as SettingKey[];
 export const PREFERENCES_SCHEMA_VERSION = 1;
 
-export type Category = "appearance" | "labels" | "investigation" | "graph" | "timeline";
+export type Category = "appearance" | "labels" | "investigation" | "graph" | "timeline" | "trace";
 export const categoryOf = (key: SettingKey) => key.slice(0, key.indexOf(".")) as Category;
 export const keysOfCategory = (category: Category) => SETTING_KEYS.filter((k) => categoryOf(k) === category);
 export const isExposed = (key: SettingKey) => (SETTINGS[key] as SettingDef).exposed !== false;

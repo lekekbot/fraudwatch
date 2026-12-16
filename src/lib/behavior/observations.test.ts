@@ -112,6 +112,13 @@ describe("repeated counterparty", () => {
     expect(obs.values).toMatchObject({ counterparty: "Friend", interactions: 5, sent: 3, received: 2 });
     expect(only(observeWallet(W, seq(4)), "REPEATED_COUNTERPARTY")).toEqual([]);
   });
+
+  it("gives each counterparty its own observation id, even when every transfer paid both", () => {
+    const both = (i: number) => interpretTransaction(makeTx({ signature: `both${i}`, native: { [W]: [1000 * SOL, 998 * SOL - FEE], X: [SOL, 2 * SOL], Y: [SOL, 2 * SOL] } }))[0];
+    const obs = only(observeWallet(W, Array.from({ length: 5 }, (_, i) => ({ event: both(i), time: at(i * 86_400) }))), "REPEATED_COUNTERPARTY");
+    expect(obs.map((o) => o.values.counterparty).sort()).toEqual(["X", "Y"]);
+    expect(new Set(obs.map((o) => o.id)).size).toBe(2);
+  });
 });
 
 describe("milestones", () => {

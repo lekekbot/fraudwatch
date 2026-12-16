@@ -66,9 +66,15 @@ import { IngestionPanel } from "./ingestion-panel";
 import { PanelSection, ShowMoreList, SidePanel } from "./panel";
 import { type WalletLane, WalletTimeline, type WalletTimelineHandle } from "./timeline/wallet-timeline";
 import { SearchDialog } from "./search-dialog";
-import { assetLabel, assetLogo, formatAssetAmount, formatUtcMinute } from "./asset-format";
+import { assetLabel, assetLogo, formatAssetAmount, formatUtcMinute, type Assets } from "./asset-format";
 import { copy } from "./timeline/inspector-ui";
 import { TransactionDetails } from "./timeline/transaction-details";
+import { type TraceUiState, type TraceUiStore, TraceView } from "./trace/trace-view";
+import type { TraceEvidence } from "@/lib/trace/view";
+import { buildMovementIndex, chronologicalOrder } from "@/lib/trace/movements";
+import { classifyEvent } from "@/lib/trace/movements";
+import type { MovementRef, TraceSeed } from "@/lib/trace/model";
+import type { TraceStartRequest } from "./trace/seed-dialog";
 import { type TableNav, type TableSide, WalletStateSummary, WalletStateTable } from "./wallet-state-view";
 
 /** Most counterparties whose .sol names are looked up per case, busiest first. */
@@ -77,6 +83,7 @@ const SNS_LOOKUP_LIMIT = 300;
 const DECOY_RULE_ID = "lookalike-decoys";
 const SHOWN_WALLETS = 50;
 const NO_ADDRESSES: string[] = [];
+const EMPTY_ASSETS: Assets = new Map();
 /** Above this many addresses, drawing all of them asks first (`graph.confirmLarge`). */
 const LARGE_GRAPH = 200;
 const TIMELINE_VIEW_KEYS: SettingKey[] = ["timeline.density", "timeline.connectors", "timeline.programInteractions", "timeline.nft"];
@@ -181,6 +188,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
   const [graphEntities, setGraphEntities] = useState<ReadonlySet<string>>(new Set());
   /** Observed address the Map wallet dialog is open for. */
   const [mapTarget, setMapTarget] = useState<string | null>(null);
+  const [traceSeed, setTraceSeed] = useState<TraceStartRequest | null>(null);
   /** The "Add wallet" dialog, for an address the map hasn't met. */
   const [addingWallet, setAddingWallet] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -197,9 +205,13 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     if (inspectorMode === "on_selection" && (selectedAddress || selectedEdge || tableTx)) setRightOpen(true);
   }, [inspectorMode, selectedAddress, selectedEdge, tableTx]);
 
+  // The trace last open (none after going back to the list), so the Trace tab returns to it from other views.
+  const [lastTraceId, setLastTraceId] = useState<string | null>(null);
+  if (view === "trace" && route.traceId !== lastTraceId) setLastTraceId(route.traceId);
   const routeTo = (nextView: CaseView, wallet?: string | null, replace = false) => {
     if (nextView === "table") setFilter((current) => ({ ...current, address: wallet ?? null }));
-    window.history[replace ? "replaceState" : "pushState"](null, "", buildCasePath(c.id, nextView, wallet));
+    const child = nextView === "trace" && !wallet ? lastTraceId : wallet;
+    window.history[replace ? "replaceState" : "pushState"](null, "", buildCasePath(c.id, nextView, child));
   };
 
   // Remembered for "open cases on the last used view", however the view was reached (tabs, links, back and forward).
@@ -253,6 +265,14 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     for (const [signature, tx] of transactions ?? []) out.set(signature, interpretTransaction(tx, { nfts })[0]);
     return out;
   }, [transactions, nfts]);
+  // Built the first time the Trace view opens, then kept across view switches; rebuilt only when the events change.
+  const [traceOpened, setTraceOpened] = useState(false);
+  if (view === "trace" && !traceOpened) setTraceOpened(true);
+  const traceIndex = useMemo(() => {
+    if (!traceOpened) return null;
+    const order = chronologicalOrder(transactions?.values() ?? []);
+    return buildMovementIndex(semanticEvents.values(), (signature) => order.get(signature));
+  }, [traceOpened, transactions, semanticEvents]);
   // Summaries once per wallet (the costly part); filtering below is plain comparisons on them.
   const summariesByWallet = useMemo(() => {
     const out = new Map<string, EffectSummary[]>();
@@ -406,6 +426,11 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     }
     return out;
   }, [observations]);
+  /** Whether a row shows on its wallet's lane under a filter. A decoy's own lane is all decoy activity: the filter takes it out whole. */
+  const passesLane = useCallback(
+    (row: FilterableTx, wallet: string, f: TxFilter = filter) => !(f.hideDecoys && isDecoy(wallet)) && passesFilter(row, f, names.tags, isDecoy),
+    [filter, names.tags, isDecoy],
+  );
   const perWallet = useMemo(() => {
     const out = new Map<
       string,
@@ -418,9 +443,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     >();
     for (const ws of walletStates?.states ?? []) {
       const rows = filterables.get(ws.wallet) ?? [];
-      // A decoy's own lane is all decoy activity: the filter takes it out whole.
-      const decoyLane = filter.hideDecoys && isDecoy(ws.wallet);
-      const passes = rows.map((row) => !decoyLane && passesFilter(row, filter, names.tags, isDecoy));
+      const passes = rows.map((row) => passesLane(row, ws.wallet));
       const why = rows.map((row, i) => (passes[i] ? (reasons.get(row.signature) ?? null) : null));
       const keep = passes.map((p, i) => p && why[i] === null);
       const all = summariesByWallet.get(ws.wallet) ?? [];
@@ -436,7 +459,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
       });
     }
     return out;
-  }, [walletStates, filterables, summariesByWallet, filter, names, reasons, isDecoy]);
+  }, [walletStates, filterables, summariesByWallet, passesLane, reasons]);
   const visible = perWallet.get(selectedWallet);
   const visibleState = visible?.state;
   // Every program the loaded transactions invoked; unknown programs are still infrastructure.
@@ -445,6 +468,20 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     for (const tx of transactions?.values() ?? []) for (const ix of [...tx.instructions, ...tx.innerInstructions]) ids.add(ix.programId);
     return ids;
   }, [transactions]);
+  const traceEvidence = useMemo<TraceEvidence>(() => ({
+    events: semanticEvents,
+    coverage: (address) => state.status === "done" ? state.result.wallets.find((w) => w.wallet === address)?.coverage ?? null : null,
+    addressState: (address) => addressState(address, c, registry, programs),
+    isCustodial: (address) => registry.lookup(address)?.category === "exchange",
+    serviceOf: (address) => registry.lookup(address),
+    hasUserLabel: (address) => Boolean(names.label(address)),
+  }), [semanticEvents, state, c, programs, names]);
+  /** Trace UI kept per trace across view switches (selection, zoom); never saved. */
+  const [traceUi] = useState<TraceUiStore>(() => {
+    const store = new Map<string, TraceUiState>();
+    return { get: (id) => store.get(id), set: (id, patch) => void store.set(id, { ...store.get(id), ...patch }) };
+  });
+  const startTrace = (seed: TraceSeed, refs?: MovementRef[]) => { setTraceSeed({ seed, refs }); routeTo("trace"); };
   const shareSearch = buildMapSearch({ wallet: c.primaryWallet, range: c.range });
 
   // Lane order: saved order, else primary then first appearance. Focus narrows without changing it.
@@ -497,6 +534,14 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     for (const w of state.status === "done" ? state.result.wallets : []) for (const sig of w.signatures) out.set(sig, [...(out.get(sig) ?? []), w.wallet]);
     return out;
   }, [state]);
+  /** A trace step's transaction on the Timeline: on a lane of one of its own ends if mapped, else any lane that has it. */
+  const openTraceTransaction = (signature: string, from: string | null, to: string | null) => {
+    const lanes = owners.get(signature) ?? [];
+    const lane = lanes.find((wallet) => wallet === from || wallet === to) ?? lanes[0];
+    if (lane) return goToTransaction(signature, lane);
+    const unmapped = from ?? to;
+    toast.info("Not on a timeline lane (no mapped wallet in this transaction).", unmapped ? { action: { label: "Map wallet", onClick: () => { setMapError(null); setMapTarget(unmapped); } } } : undefined);
+  };
 
   // Everything search can find in this case.
   const searchIndex = useMemo<SearchItem[]>(() => {
@@ -515,7 +560,8 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
         id: a,
         label: names.of(a),
         detail: [shortenAddress(a, 6), ...(label?.tags ?? [])].join(" · "),
-        keywords: [a, ...(label?.tags ?? []), ...(label?.note ? [label.note] : []), ...(registry.lookup(a) ? [registry.lookup(a)!.protocolName] : [])],
+        // Not the address itself: `id` matches it by prefix, and as a keyword any two characters inside it would match.
+        keywords: [...(label?.tags ?? []), ...(label?.note ? [label.note] : []), ...(registry.lookup(a) ? [registry.lookup(a)!.protocolName] : [])],
       });
     };
     for (const l of labels) addAddress(l.address);
@@ -768,6 +814,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
         verdictOf={names.verdict}
         onHideDecoys={decoysHidden ? undefined : hideDecoys}
         onSelectAddress={setSelectedAddress}
+        onTrace={() => startTrace({ kind: "address", address })}
         transactionCount={address === selectedWallet ? undefined : counterparties.find((r) => r.address === address)?.count}
         beforeAnnotations={
           <>
@@ -929,11 +976,12 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     const times = new Map<string, number>();
     for (const wallet of shownLanes) {
       for (const row of filterables.get(wallet) ?? []) {
-        if (!reasons.has(row.signature) && passesFilter(row, undated, names.tags, isDecoy)) times.set(row.signature, row.time);
+        // As the timeline draws it: categories its View settings leave off aren't on it either.
+        if (!reasons.has(row.signature) && passesLane(row, wallet, undated) && !(row.event && timelineHidden.has(row.event.category))) times.set(row.signature, row.time);
       }
     }
     return [...times.values()];
-  }, [filter, shownLanes, filterables, reasons, names, isDecoy]);
+  }, [filter, shownLanes, filterables, reasons, passesLane, timelineHidden]);
   // What the views show right now (every visible lane), once per transaction.
   const shownNow = [...new Set(shownLanes.flatMap((w) => perWallet.get(w)?.state.effects.map((e) => e.signature) ?? []))];
   // What the filters take out of view (not already hidden, and not shown on another lane): the noise when types or assets are unticked.
@@ -942,7 +990,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     const shownSet = new Set(shownNow);
     const out = shownLanes.flatMap((w) =>
       (filterables.get(w) ?? []).filter(
-        (row) => !shownSet.has(row.signature) && !(passesFilter(row, filter, names.tags, isDecoy) && !(filter.hideDecoys && isDecoy(w))) && !reasons.has(row.signature),
+        (row) => !shownSet.has(row.signature) && !passesLane(row, w) && !reasons.has(row.signature),
       ),
     );
     return [...new Set(out.map((row) => row.signature))];
@@ -968,6 +1016,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
         effect={effect}
         summary={table.summaries[index]}
         event={semanticEvents.get(effect.signature)}
+        onTrace={() => startTrace({ kind: "transaction", signature: effect.signature })}
         wallet={tableTx!.wallet}
         observations={observations.filter((o) => o.events.some((e) => e.signature === effect.signature))}
         tx={state.result.transactions.get(effect.signature)}
@@ -993,7 +1042,9 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
   };
 
   let center: React.ReactNode;
-  if (state.status === "done" && walletStates && walletState && visible && visibleState) {
+  if (view === "trace") {
+    center = <TraceView caseId={c.id} traceId={route.traceId} evidence={traceEvidence} index={traceIndex} caseRange={c.range} loadedRange={(address) => { const wallet = c.mappedWallets.find((item) => item.address === address); return wallet ? walletRange(c, wallet) : null; }} hiddenReason={(signature) => reasons.get(signature) === "manual" ? "manual" : reasons.get(signature) ? "rule" : null} wallets={c.mappedWallets.map((wallet) => wallet.address)} names={canvasNames} assets={walletStates?.assets ?? EMPTY_ASSETS} observations={observations} eventState={walletState ?? walletStates?.states[0] ?? null} transactionOf={(signature) => (state.status === "done" ? state.result.transactions.get(signature) : undefined)} ui={traceUi} renderAddressPanel={(address) => panelFor(address)} inspectorOpen={rightOpen} onShowInGraph={(label, signatures) => { setFilter((current) => ({ ...current, relationship: { label, signatures: new Set(signatures) } })); routeTo("graph"); }} requestedSeed={traceSeed} onSeedHandled={() => setTraceSeed(null)} onMapWallet={(address) => { setMapError(null); setMapTarget(address); }} onOpenTransaction={openTraceTransaction} lineDefaults={{ route: prefs.get("trace.lineRoute"), width: prefs.get("trace.lineWidth"), arrow: prefs.get("trace.arrowSize"), color: prefs.get("trace.lineColor") }} loadStatus={state.status} loadError={state.status === "error" ? state.error : null} />;
+  } else if (state.status === "done" && walletStates && walletState && visible && visibleState) {
     center =
       view === "graph" && graph ? (
         <>
@@ -1078,6 +1129,16 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
                     }}
                     onOpenInTimeline={() => openInTimeline(`${graphNames.of(edge.a)} ↔ ${graphNames.of(edge.b)}`, [edge])}
                     onClose={() => setSelectedEdge(null)}
+                    onTrace={() => {
+                      const signatures = new Set(edge.interactions.map((item) => item.signature));
+                      const side = (address: string) => { const entry = registry.lookup(address); return entry && entry.category !== "core" && !c.mappedWallets.some((wallet) => wallet.address === address) ? entityNodeId(entry.protocolId) : address; };
+                      const refs = [...signatures].flatMap((signature) => {
+                        const event = semanticEvents.get(signature);
+                        return event ? classifyEvent(event).flatMap((item) => item.kind === "movement" && item.ref.from && item.ref.to && ((side(item.ref.from) === edge.a && side(item.ref.to) === edge.b) || (side(item.ref.from) === edge.b && side(item.ref.to) === edge.a)) ? [item.ref] : []) : [];
+                      });
+                      if (refs.length) startTrace({ kind: "address", address: refs[0].from! }, refs);
+                      else toast.info("No traceable movements on this connection.");
+                    }}
                   />
                   {/* An endpoint's Assets would repeat the connection's Assets above it. */}
                   {selectedAddress && (selectedEntity ? addressPanel : panelFor(selectedAddress, undefined, selectedAddress !== edge.a && selectedAddress !== edge.b))}
@@ -1233,9 +1294,9 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
           <span className="hidden truncate text-xs text-muted-foreground md:inline">{formatRange(c.range)}</span>
         </div>
 
-        {walletState && (
+        {(
           <div className="absolute left-1/2 flex -translate-x-1/2 rounded-lg border p-0.5" role="group" aria-label="View">
-            {(["timeline", "graph", "table"] as const).map((v) => (
+            {(["timeline", "graph", "table", "trace"] as const).map((v) => (
               <Button
                 key={v}
                 size="xs"
@@ -1253,7 +1314,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
                   }
                 }}
               >
-                {v === "timeline" ? "Timeline" : v === "graph" ? "Graph" : "Table"}
+                {v === "timeline" ? "Timeline" : v === "graph" ? "Graph" : v === "table" ? "Table" : "Trace"}
               </Button>
             ))}
           </div>

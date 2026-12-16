@@ -17,7 +17,7 @@ import { SavedPresets } from "./saved-presets";
 import { SectionNav } from "./section-nav";
 import { StorageSettings } from "./storage/storage-settings";
 
-const CATEGORIES: Category[] = ["appearance", "labels", "investigation", "graph", "timeline"];
+const CATEGORIES: Category[] = ["appearance", "labels", "investigation", "graph", "timeline", "trace"];
 /** The detail preset has its own picker at the top. */
 const shownKeys = (category: Category) => keysOfCategory(category).filter((k) => isExposed(k) && k !== "investigation.detailPreset");
 

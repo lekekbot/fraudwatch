@@ -1,4 +1,4 @@
-import { NATIVE_SOL } from "@/lib/assets/assets";
+import { NATIVE_SOL, WRAPPED_SOL_MINT } from "@/lib/assets/assets";
 import { abs } from "@/lib/solana/amount";
 
 /**
@@ -80,13 +80,13 @@ export function distinguishingShort(address: string, twins: readonly string[], c
 /** What a look-alike most likely is: the dusting decoy, the account it imitates, or not clear from the data. */
 export type LookalikeVerdict = "decoy" | "real" | "unclear";
 
-/** Below this, a movement is dust: 0.01 SOL, or one whole unit of a token. */
+/** Below this, a movement is dust: 0.01 SOL (wrapped or not, as behaviour observations count it), or one whole unit of a token. */
 const DUST_SOL_LAMPORTS = 10_000_000n;
 
 /** Whether moving `amount` base units of `assetId` (with `decimals`) is dust: the small amounts poisoners send. */
 export function isDust(assetId: string, amount: bigint, decimals: number): boolean {
   const size = abs(amount);
-  if (assetId === NATIVE_SOL) return size < DUST_SOL_LAMPORTS;
+  if (assetId === NATIVE_SOL || assetId === WRAPPED_SOL_MINT) return size < DUST_SOL_LAMPORTS;
   return size < 10n ** BigInt(decimals);
 }
 

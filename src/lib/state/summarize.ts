@@ -123,10 +123,12 @@ function counterpartiesFor(wallet: string, tx: CanonicalTransaction, changes: Va
     const negative = change.delta.startsWith("-");
     const opposite = (delta: string) => delta !== "0" && delta.startsWith("-") !== negative;
     if (change.assetId === NATIVE_SOL) {
+      const feePayer = tx.accounts[0]?.address;
       for (const n of tx.nativeChanges) {
-        // Token accounts move lamports for rent, not value.
-        if (n.account === wallet || tokenAccounts.has(n.account) || !opposite(n.delta)) continue;
-        found.push({ address: n.account, assetId: NATIVE_SOL, delta: n.delta, size: abs(BigInt(n.delta)) });
+        // Token accounts move lamports for rent, not value; the fee payer's fee isn't value sent to anyone.
+        const delta = n.account === feePayer ? (BigInt(n.delta) + BigInt(tx.feeLamports)).toString() : n.delta;
+        if (n.account === wallet || tokenAccounts.has(n.account) || !opposite(delta)) continue;
+        found.push({ address: n.account, assetId: NATIVE_SOL, delta, size: abs(BigInt(delta)) });
       }
     } else {
       for (const t of tx.tokenChanges) {

@@ -8,12 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { AddressState } from "@/lib/case/address-state";
-import { graphWheelAction } from "@/lib/gestures";
 import { BURNED_NODE_ID, CLUSTER_KINDS, CLUSTER_LABELS, type ClusterKind, entityNodeId, flowShares, startedBy, type GraphEdge, type GraphNode, type GraphRanking, type WalletGraph as Graph } from "@/lib/graph/build";
 import { classifyLayout, hashId, type LayoutRole, layoutGraph, majorEdges, nodeRadius, type Point, type Spacing, SPACINGS, type ZoomTier, zoomTier } from "@/lib/graph/layout";
 import type { Names } from "@/lib/labels/labels";
 import { AssetIcon } from "../asset-icon";
-import { readPalette, sizeCanvas } from "../canvas";
+import { graphWheelZoom, readPalette, sizeCanvas } from "../canvas";
 import { categoryLabel, kindLabel } from "../filter-panel";
 
 
@@ -676,7 +675,7 @@ export function WalletGraph({
       .scaleExtent([0.1, 4])
       .clickDistance(4)
       .filter((event: MouseEvent & TouchEvent) => {
-        // Wheel and trackpad gestures are handled below (see graphWheelAction).
+        // Wheel and trackpad gestures are handled below (see graphWheelZoom).
         if (event.type === "wheel") return false;
         if (event.button) return false;
         const point = event.touches?.[0] ?? event;
@@ -697,22 +696,8 @@ export function WalletGraph({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const onWheel = (event: WheelEvent) => {
-      const behavior = zoomRef.current;
-      if (!behavior) return;
-      event.preventDefault();
-      cameraMoved.current = true;
-      const action = graphWheelAction(event);
-      if (action.type === "zoom") {
-        const rect = canvas.getBoundingClientRect();
-        select(canvas).call(behavior.scaleBy, action.factor, [event.clientX - rect.left, event.clientY - rect.top]);
-      } else {
-        const k = transformRef.current.k;
-        select(canvas).call(behavior.translateBy, -action.dx / k, -action.dy / k);
-      }
-    };
-    canvas.addEventListener("wheel", onWheel, { passive: false });
-    return () => canvas.removeEventListener("wheel", onWheel);
+    // A wheel zoom is programmatic (no sourceEvent), so it marks the camera as the user's here.
+    return graphWheelZoom(canvas, () => zoomRef.current, () => { cameraMoved.current = true; });
   }, []);
 
   // Move existing nodes to new topology targets instead of abruptly rebuilding the graph.

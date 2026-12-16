@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseRegistry } from "@/lib/protocols/registry";
+import { parseRegistry, registry } from "@/lib/protocols/registry";
 import { MEMO_PROGRAMS, STAKE_PROGRAM, SYSTEM_PROGRAM, TOKEN_PROGRAM } from "@/lib/solana/programs";
 import { type Interpreter, interpretTransaction } from "./interpret";
 import { resolveProtocols } from "./resolver";
@@ -64,6 +64,12 @@ describe("resolveProtocols", () => {
     const tx = makeTx({ native: { A: [SOL, SOL - FEE], [POOL]: [1, 1], [VAULT]: [1, 1], [AUTH]: [1, 1], [FEES]: [1, 1], [HOT]: [1, 1] }, tokens: [token("ataA", "A", USDC, 0, 0)] });
     const roles = Object.fromEntries(resolveProtocols(tx, { registry: reg }).infrastructure.map((i) => [i.address, i.role]));
     expect(roles).toEqual({ [POOL]: "POOL", [VAULT]: "VAULT", [AUTH]: "PDA", [FEES]: "FEE_ACCOUNT", ataA: "TOKEN_ACCOUNT" });
+  });
+
+  it("keeps protocols that share a name across the two registry files apart", () => {
+    // Bitget's aggregator (solana.json) and its exchange wallets (centralized-vaults.json) once shared an id, and one replaced the other.
+    expect(registry.lookup("s7SunwrPG5SbViEKiViaDThPRJxkkTrNx2iRPN3exNC")?.protocolId).toBe("bitget_wallet");
+    expect(registry.protocols.get("bitget")?.category).toBe("exchange");
   });
 
   it("never verifies a community-labelled address", () => {

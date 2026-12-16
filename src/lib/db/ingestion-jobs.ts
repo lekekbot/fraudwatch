@@ -1,6 +1,6 @@
 import { missingRanges } from "@/lib/cache/coverage";
 import { type CaseRange, sameRange } from "@/lib/case/range";
-import type { IngestionResult, WalletIngestion } from "@/lib/ingest/ingest";
+import { addSharedTransactions, type IngestionResult, orderSignatures, type WalletIngestion } from "@/lib/ingest/ingest";
 import type { CanonicalTransaction } from "@/lib/solana/canonical";
 import type { FraudWatchDB, IngestionJobRecord } from "./db";
 import { getCachedTransactions, getWalletSignatures } from "./transaction-cache";
@@ -46,10 +46,10 @@ export async function readCachedIngestion(
     const walletRange = ranges[wallet] ?? range;
     const coverage = await db.coverage.get(wallet);
     const gaps = missingRanges(coverage, walletRange);
-    const entries = (await getWalletSignatures(db, wallet, walletRange)).sort((a, b) => b.blockTime - a.blockTime);
-    const signatures = entries.map((e) => e.signature);
-    const cached = await getCachedTransactions(db, signatures);
+    const entries = await getWalletSignatures(db, wallet, walletRange);
+    const cached = await getCachedTransactions(db, entries.map((e) => e.signature));
     for (const [s, tx] of cached) transactions.set(s, tx);
+    const loaded = orderSignatures(entries.map((e) => [e.signature, e.blockTime]), cached);
     if (coverage || entries.length > 0) anything = true;
 
     const previous = lastJob?.wallets.find((w) => w.wallet === wallet);
@@ -61,23 +61,19 @@ export async function readCachedIngestion(
           : "Not loaded yet.",
       );
     }
-    const missingTx = signatures.length - cached.size;
+    const missingTx = loaded.signatures.length - loaded.transactionCount;
     if (missingTx > 0) warnings.push(`${missingTx} transaction(s) are indexed but not cached; loading will fetch them.`);
 
-    const timestamps = signatures
-      .map((s) => cached.get(s)?.timestamp)
-      .filter((t): t is string => t != null)
-      .sort();
     results.push({
       wallet,
-      signatures,
+      signatures: loaded.signatures,
       tokenAccounts: [],
       coverage: {
         complete: gaps.length === 0 && missingTx === 0,
-        oldestLoaded: timestamps[0],
-        newestLoaded: timestamps[timestamps.length - 1],
-        signatureCount: signatures.length,
-        transactionCount: cached.size,
+        oldestLoaded: loaded.oldestLoaded,
+        newestLoaded: loaded.newestLoaded,
+        signatureCount: loaded.signatures.length,
+        transactionCount: loaded.transactionCount,
         warnings,
       },
       stats: { cachedTransactions: cached.size, fetchedTransactions: 0 },
@@ -86,6 +82,8 @@ export async function readCachedIngestion(
   }
 
   if (!anything) return null;
+  // As a live load does: a wallet whose own history stops short still shows what other mapped wallets loaded with it.
+  for (const w of results) addSharedTransactions(w, transactions, ranges[w.wallet] ?? range);
   return {
     result: { transactions, wallets: results, cancelled: false },
     lastLoadedAt: lastJob?.finishedAt ?? null,

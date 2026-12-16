@@ -39,7 +39,10 @@ export function checkPresetName(name: string): string {
 export function uniqueName(name: string, taken: Iterable<string>): string {
   const used = new Set([...taken].map((n) => n.toLowerCase()));
   if (!used.has(name.toLowerCase())) return name;
-  for (let n = 2; ; n++) if (!used.has(`${name} (${n})`.toLowerCase())) return `${name} (${n})`;
+  for (let n = 2; ; n++) {
+    const suffix = ` (${n})`, candidate = `${name.slice(0, MAX_PRESET_NAME - suffix.length)}${suffix}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
 }
 
 export async function createViewPreset(

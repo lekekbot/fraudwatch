@@ -279,18 +279,6 @@ export async function ingestWallets(options: IngestOptions): Promise<IngestionRe
     }
   };
 
-  /**
-   * Tie-break for signatures sharing a block time, independent of the order
-   * fetches finished in: chain order (newest first) when both are loaded, loaded before not, then by signature.
-   */
-  const newestFirst = (a: string, b: string) => {
-    const ta = transactions.get(a);
-    const tb = transactions.get(b);
-    if (ta && tb) return compareTransactions(tb, ta);
-    if (ta || tb) return ta ? -1 : 1;
-    return a < b ? -1 : a > b ? 1 : 0;
-  };
-
   for (const [walletIndex, wallet] of wallets.entries()) {
     const range = options.ranges?.[wallet] ?? options.range;
     const signatures = new Map<string, number>();
@@ -389,6 +377,8 @@ export async function ingestWallets(options: IngestOptions): Promise<IngestionRe
       if (paused) {
         skippedWhilePaused += missing.length;
         settled += missing.length;
+        // Not fetched, so a later wallet that shares them must still queue them.
+        for (const s of missing) requested.delete(s);
       } else queue.push(missing);
       report();
     };
@@ -586,26 +576,15 @@ export async function ingestWallets(options: IngestOptions): Promise<IngestionRe
       }
     }
 
-    const ordered = [...signatures].sort(([sa, a], [sb, b]) => b - a || newestFirst(sa, sb)).map(([s]) => s);
+    const loaded = orderSignatures(signatures, transactions);
     // Everything this wallet has that wasn't fetched for it: from the local cache, or already loaded for another wallet.
-    stats.cachedTransactions = ordered.filter((s) => transactions.has(s)).length - stats.fetchedTransactions;
-    const timestamps = ordered
-      .map((s) => transactions.get(s)?.timestamp)
-      .filter((t): t is string => t != null)
-      .sort();
+    stats.cachedTransactions = loaded.transactionCount - stats.fetchedTransactions;
 
     results.push({
       wallet,
-      signatures: ordered,
+      signatures: loaded.signatures,
       tokenAccounts,
-      coverage: {
-        complete,
-        oldestLoaded: timestamps[0],
-        newestLoaded: timestamps[timestamps.length - 1],
-        signatureCount: ordered.length,
-        transactionCount: ordered.filter((s) => transactions.has(s)).length,
-        warnings,
-      },
+      coverage: { complete, oldestLoaded: loaded.oldestLoaded, newestLoaded: loaded.newestLoaded, signatureCount: loaded.signatures.length, transactionCount: loaded.transactionCount, warnings },
       stats,
       error,
     });
@@ -619,6 +598,27 @@ export async function ingestWallets(options: IngestOptions): Promise<IngestionRe
 
   for (const w of results) addSharedTransactions(w, transactions, options.ranges?.[w.wallet] ?? options.range);
   return { transactions, wallets: results, cancelled };
+}
+
+/**
+ * A wallet's signatures newest first, and what of them is loaded. Signatures sharing a block time
+ * sort independently of the order fetches finished in: chain order (newest first) when both are
+ * loaded, loaded before not, then by signature. Live loads and cached reopens both order this way.
+ */
+export function orderSignatures(blockTimes: Iterable<[signature: string, blockTime: number]>, transactions: ReadonlyMap<string, CanonicalTransaction>) {
+  const newestFirst = (a: string, b: string) => {
+    const ta = transactions.get(a);
+    const tb = transactions.get(b);
+    if (ta && tb) return compareTransactions(tb, ta);
+    if (ta || tb) return ta ? -1 : 1;
+    return a < b ? -1 : a > b ? 1 : 0;
+  };
+  const signatures = [...blockTimes].sort(([sa, a], [sb, b]) => b - a || newestFirst(sa, sb)).map(([s]) => s);
+  const timestamps = signatures
+    .map((s) => transactions.get(s)?.timestamp)
+    .filter((t): t is string => t != null)
+    .sort();
+  return { signatures, transactionCount: signatures.filter((s) => transactions.has(s)).length, oldestLoaded: timestamps[0], newestLoaded: timestamps[timestamps.length - 1] };
 }
 
 /**

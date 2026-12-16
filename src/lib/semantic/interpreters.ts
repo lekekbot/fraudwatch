@@ -6,9 +6,9 @@ import {
   SYSTEM_PROGRAM,
   TOKEN_PROGRAMS,
 } from "@/lib/solana/programs";
-import { cctpBridge, jupiterSwap, kaminoLending, marginfiLending, marinadeStake, relayBridge, sanctumUnstake, splStakePool } from "./defi";
+import { cctpBridge, driftWithdraw, jupiterSwap, kaminoLending, marginfiLending, marinadeStake, relayBridge, sanctumUnstake, splStakePool } from "./defi";
 import type { Interpreter } from "./interpret";
-import { readNft } from "./nft";
+import { coreNft, readNft } from "./nft";
 import { actionName, actorFlows, kindIs, knownProgram, protocolOf, receivedAny, refsWhere, stakeAccount, summaryRef } from "./reading";
 
 const failed: Interpreter = {
@@ -124,10 +124,14 @@ const TRANSFERS = new Set(["transfer", "transferChecked", "transferWithSeed"]);
 const genericTransfer: Interpreter = {
   id: "generic-transfer",
   interpret: (ctx) => {
-    if (!kindIs(ctx, "SEND", "RECEIVE")) return null;
+    const isTransfer = (kind: string) => kind === "SEND" || kind === "RECEIVE";
+    // A relayer can pay the fee for someone else's transfer: then it's the signer whose value moved.
+    const actor = isTransfer(ctx.summary.kind) ? ctx.feePayer : ctx.signers.find((s) => s !== ctx.feePayer && isTransfer(ctx.summaryOf(s).kind));
+    if (!actor) return null;
     const transfers = refsWhere(ctx, (ix) => TRANSFER_PROGRAMS.has(ix.programId) && TRANSFERS.has(ix.type ?? ""));
     const plain = transfers.length > 0 && ctx.tx.instructions.every((ix) => TRANSFER_PROGRAMS.has(ix.programId));
-    return { category: "TRANSFER", action: ctx.summary.kind, confidence: plain ? "HIGH" : "LOW", evidence: transfers };
+    const kind = actor === ctx.feePayer ? ctx.summary.kind : ctx.summaryOf(actor).kind;
+    return { category: "TRANSFER", action: kind, confidence: plain ? "HIGH" : "LOW", evidence: transfers, ...(actor !== ctx.feePayer ? { actor } : {}) };
   },
 };
 
@@ -150,8 +154,10 @@ const unknown: Interpreter = {
 export const INTERPRETERS: readonly Interpreter[] = [
   failed,
   marketplaceNftTrade,
+  coreNft,
   cctpBridge,
   relayBridge,
+  driftWithdraw,
   kaminoLending,
   marginfiLending,
   marinadeStake,

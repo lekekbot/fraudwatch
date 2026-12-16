@@ -1,13 +1,13 @@
 # Sprint 04 — Trace Workspace and Persistence
 
-**Status:** Planned
+**Status:** Implemented on `trace-graph` at `2fc512a`; merge and Definition of Done pending
 **Depends on:** 02, 03
 
 ## Summary and Why It Matters
 
 A trace is investigative work product. It has to survive reloads, stay inside its case, be safe against corrupted or outdated data, and never be confused with evidence or preferences. This sprint adds the storage layer and the pure updaters that every UI action calls.
 
-## Verified Current Repository Findings
+## Repository findings at the original audit
 
 ### Existing capabilities
 
@@ -18,6 +18,8 @@ A trace is investigative work product. It has to survive reloads, stay inside it
 - Reactive reads: `useLocalQuery` (`src/hooks/use-local-db.ts`).
 - DB tests use stub tables (`src/lib/db/rpc-settings.test.ts`, `derived.test.ts`).
 - **Global Preferences** (separate initiative, planned) will add Dexie v5 (`preferences`) and v6 (`view_presets`). It isn't built at the audited commit.
+
+**Implementation-time drift (2026-10-13):** Global Preferences now occupies v5 and v6 in `db.ts`. Trace storage uses v7.
 
 ### Gaps and limitations
 
@@ -52,7 +54,7 @@ A trace is investigative work product. It has to survive reloads, stay inside it
 ### Table
 
 ```ts
-// db.ts, next free version
+// db.ts, v7 (v5/v6 are Global Preferences')
 traces: "id, caseId, updatedAt"
 ```
 
@@ -79,6 +81,7 @@ export type LoadedTrace =
 - `schemaVersion` higher → `newer_version`: listed as "Made by a newer FraudWatch; read-only", not editable, never overwritten.
 - Invalid → listed as "Couldn't read this trace" with **Delete** and **Copy raw JSON** (for a bug report). Never auto-deleted.
 - **Individual invalid steps** inside an otherwise valid trace: the trace loads; those steps are kept in an `invalidSteps` array and shown as an issue, so the user can remove them.
+- **Presentation** is validated separately and never blocks loading: positions with non-finite numbers are dropped (the node is auto-placed again), unknown colour keys fall back to `default`, and annotations with an unknown kind or invalid fields are kept in `invalidAnnotations` and listed for removal. A trace without a `presentation` (or an older shape with `pins`) gets `emptyPresentation()`, with any pins carried over as positions.
 
 ### Updaters (`src/lib/trace/edit.ts`), all pure, returning a new `Trace`
 
@@ -88,7 +91,11 @@ removeSteps(t, stepIds, now?)                // presentation entries for nodes l
 setScope(t, scope, now?)                     // never removes steps; out-of-scope steps become issues (02)
 setDirection(t, direction, now?)
 renameTrace(t, name, now?)                   // 1–80 chars trimmed; duplicates allowed
-setPin(t, nodeId, point | null, now?)
+setPositions(t, positions: Record<string, Point>, now?)       // move one or many items (nodes by id); one record per drop
+setNodeStyle(t, nodeId, style: NodeStyle | null, now?)
+addAnnotation(t, annotation, now?) / updateAnnotation(t, id, patch, now?) / removeAnnotations(t, ids, now?)   // removal detaches connector ends (02 `detachEnds`)
+reorderAnnotation(t, id, "front" | "back", now?)
+setCanvasOptions(t, { grid?, snap? }, now?)
 setServiceExpanded(t, protocolId, expanded, now?)
 setBranchHidden(t, nodeId, hidden, now?)
 duplicateTrace(t, deps?)                     // new id, "Copy of …"
@@ -97,7 +104,7 @@ duplicateTrace(t, deps?)                     // new id, "Copy of …"
 ### Save model
 
 - Every edit goes `trace → updater → saveTrace`, immediately, as case edits do today. Writes of one trace are serialised (a promise chain per trace id) so rapid edits keep their order.
-- Pin moves are saved on drag end only, not per pointer move.
+- Moves (nodes and annotations) are saved on drag end only, not per pointer move. Annotation positions live on the annotation; node positions in `presentation.positions`.
 - Save failure: `toast.error(describeStorageError(err))`; the UI shows the stored state (the live query is authoritative).
 
 ### Lifecycle against the rest of the case
@@ -136,21 +143,21 @@ duplicateTrace(t, deps?)                     // new id, "Copy of …"
 
 ### Task Group A — Storage
 
-- [ ] Add the version block with `traces: "id, caseId, updatedAt"`; update the comment listing versions
-- [ ] `parseTrace` with the four outcomes; migration chain scaffold (empty at v1)
-- [ ] `listTraces`, `getTrace`, `createTrace`, `saveTrace`, `deleteTrace`
-- [ ] `deleteCase` cascade inside its existing transaction (add `db.traces` to the table list)
-- [ ] Storage summary count; confirm `clearTransactionCache` leaves traces
+- [x] Add the version block with `traces: "id, caseId, updatedAt"`; update the comment listing versions
+- [x] `parseTrace` with the four outcomes and synthetic v0 pins migration
+- [x] `listTraces`, `getTrace`, `createTrace`, `saveTrace`, `deleteTrace`; add `copyTrace`
+- [x] `deleteCase` cascade inside its existing transaction (add `db.traces` to the table list)
+- [x] Storage summary count; confirm `clearTransactionCache` leaves traces
 
 ### Task Group B — Updaters and hook
 
-- [ ] Implement each updater; duplicate-key guard in `addSteps`; pruning in `removeSteps`
-- [ ] Per-trace serialised save queue
-- [ ] `useTraces`
+- [x] Implement each updater; duplicate-key guard in `addSteps`; pruning in `removeSteps`
+- [x] Per-trace serialised save queue
+- [x] `useTraces`
 
 ## UI Behavior and Example Scenarios
 
-None visible beyond the Storage page count (traces are listed in 06).
+This sprint adds the Storage page count. Sprint 05 now provides a read-only list of saved traces; Sprint 06 adds creation and editing UI.
 
 ## Evidence / Data Integrity Invariants
 
@@ -167,20 +174,20 @@ None visible beyond the Storage page count (traces are listed in 06).
 
 ## Performance Considerations
 
-A 500-step trace record is ≈ 150 KB of JSON; `put` is well within IndexedDB limits. Pin saves happen on drag end only.
+A 500-step trace record is ≈ 150 KB of JSON; `put` is well within IndexedDB limits. Position saves happen on drag end only. Annotations are small (a note is its text plus a few numbers); cap 500 per trace and 2,000 characters per note/label, enforced by the updaters and `parseTrace`.
 
 ## Tests and Fixtures to Add
 
 - `traces.test.ts` (stub tables): create → get round trip; list per case only (case isolation); delete; `deleteCase` cascade removes only that case's traces.
 - `parseTrace`: valid; missing field → invalid; amount `"1.5"` → invalid step kept aside; `schemaVersion` 99 → newer_version; v0 (synthetic) → migrated.
-- `edit.test.ts`: `addSteps` ignores duplicate keys; `removeSteps` prunes pins; `setScope` keeps every step; editing trace A leaves trace B (same case) unchanged; every updater leaves `id`, `caseId`, `createdAt` unchanged.
+- `edit.test.ts`: `addSteps` ignores duplicate keys; `removeSteps` prunes positions and styles of nodes left without steps and detaches connector ends to points (the connector stays); `removeAnnotations` detaches ends pointing at removed annotations; `setScope` keeps every step; editing trace A leaves trace B (same case) unchanged; every updater leaves `id`, `caseId`, `createdAt` unchanged.
 
 ## Acceptance Criteria (observable and measurable)
 
-- [ ] Reload restores every trace exactly (round-trip test).
-- [ ] Case isolation and cascade proven by tests.
-- [ ] Malformed records produce the documented states, never exceptions.
-- [ ] Validation commands pass; results recorded.
+- [x] Reload restores valid trace fields (round-trip test).
+- [x] Case isolation and cascade proven by tests.
+- [x] Malformed records produce the documented states, never exceptions.
+- [x] Validation commands pass; results recorded.
 
 ## Definition of Done
 
@@ -192,4 +199,8 @@ A 500-step trace record is ≈ 150 KB of JSON; `put` is well within IndexedDB li
 
 ## Handoff Notes for the Next Sprint
 
-05 reads `presentation.pins` and writes them through `setPin`; 06 builds the trace list and editing UI on `useTraces`.
+05 reads `presentation.positions` and writes them through `setPositions`, and provides a read-only trace list. 05A edits styles and annotations through the annotation updaters; 06 adds trace creation and editing UI on `useTraces`.
+
+## Implementation record (2026-10-13)
+
+Added Dexie v7 `traces`, case-scoped CRUD, copy, serialized saves, malformed-record recovery, edit updaters, `useTraces`, deletion cascade and Storage count. The Storage page displayed `Saved traces: 0` in a clean browser session. Focused tests cover persistence, isolation, cache clearing, invalid data and edits. Full validation: `pnpm test` 32 files / 264 tests, `pnpm typecheck`, `pnpm lint`, and `next build --webpack` pass. The normal Turbopack build requires a port this environment denies; webpack is the documented alternative. Records remain local; two tabs use last-write-wins after each save.

@@ -2,7 +2,7 @@ import { NATIVE_SOL } from "@/lib/assets/assets";
 import { Fragment } from "react";
 import { Badge } from "@/components/ui/badge";
 import type { Names } from "@/lib/labels/labels";
-import type { EventConfidence, EvidenceRef, FlowRole, ParticipantRole, SemanticEvent, SemanticFlow } from "@/lib/semantic/events";
+import { type EventConfidence, type EvidenceRef, type FlowRole, type ParticipantRole, type SemanticEvent, type SemanticFlow, SUPPORTING_ROLES } from "@/lib/semantic/events";
 import { type EvidenceCategory, explainEvent } from "@/lib/semantic/explain";
 import type { CanonicalTransaction } from "@/lib/solana/canonical";
 import type { WalletState } from "@/lib/state/reconstruct";
@@ -43,7 +43,6 @@ const CONFIDENCE_TEXT: Record<EventConfidence, string> = {
   LOW: "A balance pattern or program call with nothing definitive behind it.",
 };
 
-const SUPPORTING = new Set<FlowRole | undefined>(["royalty", "marketplace_fee", "rent", "unidentified"]);
 
 type Props = { event: SemanticEvent; state: WalletState; assets: Assets; names: Names; onSelectAddress: (address: string) => void };
 
@@ -140,8 +139,8 @@ function FlowRow({ flow, state, assets, names, onSelectAddress }: { flow: Semant
 /** Level 2: what happened, who took part, what moved. */
 export function EventSummary(props: Props) {
   const { event, names, onSelectAddress } = props;
-  const main = event.flows.filter((f) => f.role !== "settlement" && !SUPPORTING.has(f.role));
-  const supporting = event.flows.filter((f) => SUPPORTING.has(f.role));
+  const main = event.flows.filter((f) => f.role !== "settlement" && !SUPPORTING_ROLES.has(f.role));
+  const supporting = event.flows.filter((f) => SUPPORTING_ROLES.has(f.role));
   return (
     <Section title="What happened">
       <p className="text-sm">{sentence(props)}</p>

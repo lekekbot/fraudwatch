@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FraudWatchDB } from "./db";
 import type { GlobalPreferencesRecord } from "./preferences";
-import { checkPresetName, importSettings, toCustomPreset, uniqueName, type ViewPresetRecord } from "./view-presets";
+import { checkPresetName, importSettings, MAX_PRESET_NAME, toCustomPreset, uniqueName, type ViewPresetRecord } from "./view-presets";
 
 function stubDb() {
   const presets = new Map<string, ViewPresetRecord>();
@@ -21,6 +21,10 @@ describe("saved preset storage", () => {
     expect(uniqueName("Forensic", ["forensic"])).toBe("Forensic (2)");
     expect(uniqueName("A", ["A", "A (2)"])).toBe("A (3)");
     expect(uniqueName("New", ["Old"])).toBe("New");
+    // A suffix never pushes a name past the limit, so duplicating or importing a long name can't fail.
+    const long = "x".repeat(MAX_PRESET_NAME);
+    expect(uniqueName(long, [long])).toBe(`${"x".repeat(MAX_PRESET_NAME - 4)} (2)`);
+    expect(() => checkPresetName(uniqueName(long, [long]))).not.toThrow();
   });
 
   it("reads only the per-case settings a preset may hold", () => {

@@ -1,6 +1,6 @@
 # Sprint 07 — Service, Protocol, and Entity Integration
 
-**Status:** Planned
+**Status:** Core behavior implemented on `trace-graph` at `4a66688`; look-alike exemption, live-data browser checks and merge pending
 **Depends on:** 06
 
 ## Summary and Why It Matters
@@ -22,15 +22,16 @@ Investigators think in "Binance", "Magic Eden", "Jupiter", not in vault and fee-
 
 - Registry coverage of pools, vaults and authorities is thin (`CHRONOLOGY_OPEN_ISSUES.md` 5.1); exchange coverage depends on `centralized-vaults.json` (5.2).
 - No notion of "custodial" beyond category `exchange`.
+- Trace folding currently exempts user-labelled and mapped addresses. The Graph also exempts look-alike addresses; that shared predicate is still open in Task Group A.
 
-### Assumptions requiring confirmation
+### Custody decision
 
-- Treat registry category `exchange` (and any `bridge`-category deposit addresses) as custodial; everything else non-custodial.
+- Treat verified registry category `exchange` as custodial for this beta. Bridge deposits need separate evidence before the same rule applies.
 
 ## Objectives and User Outcomes
 
 - Service addresses fold into one entity node per protocol, by default, with the real address on every movement.
-- One-click expand to individual addresses and back, with no loss of steps or pins.
+- One-click expand to individual addresses and back, with no loss of steps, positions or annotations.
 - Custodial services stop continuation clearly.
 - User labels stay visible and respected.
 
@@ -61,7 +62,7 @@ This is the same exemption logic as the Graph's `clusterOf` in `case-shell.tsx` 
 
 - `TraceNode.addresses` lists the real addresses behind the entity that appear in the trace; `TraceEdge.provenance = "service"` and each step keeps its real endpoint. The view model adds `via` per step on edges into or out of an entity.
 - Folding is **presentation only**: steps are stored with real addresses, and expanding or collapsing re-runs `buildTraceView` without touching `steps`.
-- Pins on an entity node are stored under the entity id; expanding places the individual addresses next to it (05's incremental layout) and collapsing reuses the entity pin.
+- An entity node's position is stored under the entity id; expanding auto-places the individual addresses next to it (05) and collapsing reuses the entity position. Connectors attached to an entity node stay attached to it while expanded (drawn to the first address).
 
 ### Custody
 
@@ -96,18 +97,18 @@ This is the same exemption logic as the Graph's `clusterOf` in `case-shell.tsx` 
 ### Task Group A — Model
 
 - [ ] Extract or reuse the "keeps its own node" predicate (labelled, look-alike, mapped); verify Graph output unchanged with an existing graph test
-- [ ] Folding in `buildTraceView` with `via` per step and `addresses` per node
-- [ ] Custody check; forward candidates suppressed from custodial nodes; boundary attached
+- [x] Folding in `buildTraceView` with `via` per step and `addresses` per node
+- [x] Custody check; forward candidates suppressed from custodial nodes; boundary attached
 
 ### Task Group B — UI
 
-- [ ] Entity node drawing; expand and collapse actions writing `setServiceExpanded`
-- [ ] Hover and inspector "via" display
-- [ ] Candidate rows with service names and custodial marker
+- [x] Entity node drawing; expand and collapse actions writing `setServiceExpanded`
+- [x] Hover and inspector "via" display
+- [x] Candidate rows with service names and custodial marker
 
 ## UI Behavior and Example Scenarios
 
-- **F5:** A → Binance deposit address. The canvas shows A → **Binance** (custodial boundary). Expand → A → `9xQ…c4 (Binance hot wallet)`. Collapse → back. Steps and pins unchanged throughout.
+- **F5:** A → Binance deposit address. The canvas shows A → **Binance** (custodial boundary). Expand → A → `9xQ…c4 (Binance hot wallet)`. Collapse → back. Steps, positions and annotations unchanged throughout.
 - Magic Eden sale with the fee leg added as supporting: the fee edge goes to the **Magic Eden** entity, labelled "marketplace fee", via the fee account.
 - A user-labelled Binance address "Suspect's Binance deposit": shown on its own node with that label, never folded.
 
@@ -138,7 +139,7 @@ Folding is a map over steps (O(steps)). No measurable cost; covered by 02's view
 
 - [ ] F5 behaves as described in the browser (recorded).
 - [ ] Every folded edge's inspector shows the real address.
-- [ ] Graph tests unchanged and passing.
+- [x] Graph tests unchanged and passing.
 
 ## Definition of Done
 
@@ -151,3 +152,9 @@ Folding is a map over steps (O(steps)). No measurable cost; covered by 02's view
 ## Handoff Notes for the Next Sprint
 
 08 hides and focuses branches; collapsed services count as a single node for branch operations.
+
+## Implementation Record — 2026-10-13
+
+`buildTraceView` folds registry addresses into protocol nodes by default, keeps labelled and mapped addresses separate, records real endpoints in `via`, and lists internal service movements on the node. Expanding displays individual addresses while stored steps and entity positions remain intact; connectors attached to a hidden entity use its first visible address. Candidate rows show registry names and custodial markers. Verified exchange addresses stop forward candidate continuation, while backward deposit candidates remain available. Custody uses `exchange` only for this beta; bridge treatment needs separate evidence.
+
+`services.test.ts` covers folding, expansion, preserved endpoints, separate protocols, mapped and labelled exemptions, internal movements and custody direction. Existing Graph tests pass unchanged. The browser had no loaded transactions or service addresses, so F5, marketplace fee folding and service hover remain to be checked with a suitable case before this sprint is marked done.

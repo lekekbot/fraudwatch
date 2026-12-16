@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { histogram } from "@/lib/timeline/layout";
-import { readPalette } from "../canvas";
+import { onThemeChange, readPalette } from "../canvas";
 
 const HEIGHT = 44;
 /** A drag shorter than this (px) is a click. */
@@ -88,7 +88,11 @@ export function TimelineMinimap({
     draw();
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
-    return () => observer.disconnect();
+    const stopTheme = onThemeChange(draw);
+    return () => {
+      observer.disconnect();
+      stopTheme();
+    };
   }, [times, range.start, range.end, view, brush]);
 
   const timeAt = (event: React.PointerEvent<HTMLCanvasElement>) => {

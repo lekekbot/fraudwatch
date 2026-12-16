@@ -10,7 +10,7 @@ import { projectEvent } from "@/lib/semantic/projection";
  */
 
 /** Bump when a rule, a threshold or the observation shape changes. Observations are computed on read, never stored. */
-export const BEHAVIOR_VERSION = 1;
+export const BEHAVIOR_VERSION = 2;
 
 export type BehaviorType =
   | "RAPID_FORWARDING"
@@ -35,7 +35,7 @@ export type ObservationEvent = {
 };
 
 export type BehaviorObservation = {
-  /** `<type>:<wallet>:<asset>:<first event id>`; the same events always give the same id. */
+  /** `<type>:<wallet>:<asset>:<first event id>:<last event id>[:<counterparty>]`; the same events always give the same id. */
   id: string;
   type: BehaviorType;
   wallet: string;
@@ -139,7 +139,9 @@ const asEvent = (m: Move, role: ObservationEvent["role"]): ObservationEvent => (
 
 function observation(type: BehaviorType, wallet: string, assetId: string | null, events: ObservationEvent[], rest: Pick<BehaviorObservation, "rule" | "thresholds" | "values">): BehaviorObservation {
   const sorted = [...events].sort((a, b) => a.time - b.time || a.eventId.localeCompare(b.eventId));
-  return { id: `${type}:${wallet}:${assetId ?? "-"}:${sorted[0].eventId}`, type, wallet, start: sorted[0].time, end: sorted[sorted.length - 1].time, events: sorted, assetId, ...rest };
+  // First and last event, and the counterparty for rules about one: two observations can start at the same event.
+  const party = typeof rest.values.counterparty === "string" ? `:${rest.values.counterparty}` : "";
+  return { id: `${type}:${wallet}:${assetId ?? "-"}:${sorted[0].eventId}:${sorted[sorted.length - 1].eventId}${party}`, type, wallet, start: sorted[0].time, end: sorted[sorted.length - 1].time, events: sorted, assetId, ...rest };
 }
 
 const byAsset = (moves: Move[]) => {

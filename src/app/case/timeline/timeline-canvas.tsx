@@ -5,6 +5,7 @@ import { select } from "d3-selection";
 import { type ZoomBehavior, type ZoomTransform, zoomIdentity } from "d3-zoom";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { connectors, type Flow, mergeConnectors, type Trunk } from "@/lib/timeline/lanes";
+import { formatUtcDay } from "../asset-format";
 import { horizontalZoom, onThemeChange, readPalette, sizeCanvas } from "../canvas";
 import type { Tone } from "./event-card";
 import {
@@ -143,10 +144,7 @@ const formatUtc = (options: Intl.DateTimeFormatOptions) => {
   return (date: Date) => formatter.format(date);
 };
 const dayFormat = formatUtc({ day: "numeric", month: "short" });
-const dayWithYear = formatUtc({ day: "numeric", month: "short", year: "numeric" });
-const currentYear = new Date().getUTCFullYear();
-/** Node label: the year only when it isn't this one, so current cases stay compact. */
-const nodeDay = (date: Date) => (date.getUTCFullYear() === currentYear ? dayFormat(date) : dayWithYear(date));
+const nodeDay = formatUtcDay;
 
 /** Axis labels in 24-hour UTC, coarsest unit that the tick doesn't round to. */
 const axisFormats = {

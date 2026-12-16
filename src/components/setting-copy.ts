@@ -1,4 +1,5 @@
 import type { Category, SettingKey } from "@/lib/preferences/schema";
+import { COLOR_LABELS } from "@/lib/trace/presentation";
 
 /** What each setting is called and what its choices say. The registry is data; the wording lives here. */
 export const SETTING_COPY: { [K in SettingKey]: { label: string; help?: string; options: Record<string, string> } } = {
@@ -31,6 +32,11 @@ export const SETTING_COPY: { [K in SettingKey]: { label: string; help?: string; 
   "timeline.connectors": { label: "Lines between lanes", options: { always: "Always", hover: "On hover", selected: "Selected only" } },
   "timeline.programInteractions": { label: "Program calls", help: "Hidden ones are counted on the timeline.", options: { shown: "Shown", hidden: "Hidden" } },
   "timeline.nft": { label: "NFT activity", help: "Hidden ones are counted on the timeline.", options: { shown: "Shown", hidden: "Hidden" } },
+
+  "trace.lineRoute": { label: "Line shape", options: { straight: "Straight", curved: "Curved", elbow: "Right angles" } },
+  "trace.lineWidth": { label: "Line width", options: { thin: "Thin", normal: "Normal", thick: "Thick" } },
+  "trace.arrowSize": { label: "Arrowheads", options: { small: "Small", medium: "Medium", large: "Large" } },
+  "trace.lineColor": { label: "Line colour", help: "Stale steps stay red.", options: COLOR_LABELS },
 };
 
 export const CATEGORY_COPY: Record<Category, { title: string; description?: string }> = {
@@ -39,4 +45,5 @@ export const CATEGORY_COPY: Record<Category, { title: string; description?: stri
   investigation: { title: "Investigation defaults" },
   graph: { title: "Interaction graph" },
   timeline: { title: "Timeline" },
+  trace: { title: "Trace lines", description: "Movement lines and connectors on every trace. A trace can change these from its menu." },
 };
