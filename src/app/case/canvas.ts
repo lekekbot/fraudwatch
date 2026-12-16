@@ -55,13 +55,14 @@ export function horizontalZoom(canvas: HTMLCanvasElement, maxScale: number, over
 /**
  * Free 2D zoom's wheel and trackpad gestures (`graphWheelAction`): pinch, or Ctrl/⌘ + wheel, zooms around the
  * pointer; swipes and the plain wheel pan. `behavior` is read on each event, so it may be attached later.
- * Returns the remover.
+ * `onGesture` runs for each handled gesture. Returns the remover.
  */
-export function graphWheelZoom(canvas: HTMLCanvasElement, behavior: () => ZoomBehavior<HTMLCanvasElement, unknown> | null): () => void {
+export function graphWheelZoom(canvas: HTMLCanvasElement, behavior: () => ZoomBehavior<HTMLCanvasElement, unknown> | null, onGesture?: () => void): () => void {
   const onWheel = (event: WheelEvent) => {
     const zoomer = behavior();
     if (!zoomer) return;
     event.preventDefault();
+    onGesture?.();
     const action = graphWheelAction(event);
     if (action.type === "zoom") {
       const rect = canvas.getBoundingClientRect();
