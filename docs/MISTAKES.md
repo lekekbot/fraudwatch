@@ -33,3 +33,8 @@ Rule: Don't run a formatter unless the repo configures one (`.prettierrc`, a `fo
 What happened: To drop one section from `protocols/sources/tribixbite-solana-programs.json`, loaded it and wrote it back with `json.dump`. The file's irregular hand formatting (trailing spaces, `" : "`, blank lines) was normalised, turning a 26-line removal into a 1,700-line diff. Caught before committing and redone as a text edit.
 Why: Treated "valid JSON in, valid JSON out" as equivalent, ignoring that the diff is part of the change.
 Rule: Edit committed data files textually (remove or insert only the lines that change), then parse the result to confirm it's still valid. Check `git diff --stat` matches the size of the intended change before moving on.
+
+### 2026-12-16 — Reported intentional variants as duplicates to merge
+What happened: An audit listed the minimap's inline canvas sizing as a copy of `sizeCanvas`, the observation dust floor as a copy of `isDust`, and five `<select>` class strings as one component to extract. `sizeCanvas` also pins `style.width`, which would have stopped the full-width minimap from resizing; the two dust floors answer different questions (poisoning dust vs a meaningful movement, the latter a recorded behaviour threshold); the selects differ in height, width and border on purpose.
+Why: Matched code by shape and recommended merging without reading what each copy does differently.
+Rule: Before calling two pieces of code duplicates, diff them and name every difference. Recommend merging only when each difference is accidental; otherwise report only the accidental part (here, wrapped SOL being judged differently).

@@ -1,4 +1,5 @@
 import type { Category, SettingKey } from "@/lib/preferences/schema";
+import { COLOR_LABELS } from "@/lib/trace/presentation";
 
 /** What each setting is called and what its choices say. The registry is data; the wording lives here. */
 export const SETTING_COPY: { [K in SettingKey]: { label: string; help?: string; options: Record<string, string> } } = {
@@ -35,7 +36,7 @@ export const SETTING_COPY: { [K in SettingKey]: { label: string; help?: string; 
   "trace.lineRoute": { label: "Line shape", options: { straight: "Straight", curved: "Curved", elbow: "Right angles" } },
   "trace.lineWidth": { label: "Line width", options: { thin: "Thin", normal: "Normal", thick: "Thick" } },
   "trace.arrowSize": { label: "Arrowheads", options: { small: "Small", medium: "Medium", large: "Large" } },
-  "trace.lineColor": { label: "Line colour", help: "Stale steps stay red.", options: { default: "Default", red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", teal: "Teal", blue: "Blue", purple: "Purple", pink: "Pink", gray: "Grey" } },
+  "trace.lineColor": { label: "Line colour", help: "Stale steps stay red.", options: COLOR_LABELS },
 };
 
 export const CATEGORY_COPY: Record<Category, { title: string; description?: string }> = {

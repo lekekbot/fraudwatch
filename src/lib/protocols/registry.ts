@@ -102,6 +102,9 @@ export function parseRegistry(json: unknown): ProtocolRegistry {
 }
 
 /** The bundled registry. Centralized wallets stay in their own maintainable source file. */
+const clashes = Object.keys(centralizedVaultsJson.protocols).filter((id) => id in registryJson.protocols);
+// Merging by id would silently replace one entry with the other, dropping its addresses.
+if (clashes.length > 0) throw new Error(`Protocol registry: ${clashes.join(", ")} listed in both solana.json and centralized-vaults.json`);
 export const registry: ProtocolRegistry = parseRegistry({
   ...registryJson,
   protocols: { ...registryJson.protocols, ...centralizedVaultsJson.protocols },

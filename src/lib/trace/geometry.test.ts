@@ -58,6 +58,18 @@ describe("annotation geometry", () => {
     for (let i = 1; i < elbow.length; i++) expect(elbow[i].x === elbow[i - 1].x || elbow[i].y === elbow[i - 1].y).toBe(true);
     // The reverse line leaves from the top, never along the forward one.
     for (const route of ["straight", "curved", "elbow"] as const) expect(Math.min(...movementPath(b, a, size, size, route, true).map((p) => p.y))).toBeLessThan(-10);
+    // Same row, returning: a bracket over both nodes, leaving A upward and entering B downward.
+    expect(movementPath(b, a, size, size, "elbow", true)).toEqual([{ x: 300, y: -20 }, { x: 300, y: -36 }, { x: 0, y: -36 }, { x: 0, y: -20 }]);
+  });
+
+  it("keeps every bend of an elbow, dropping only points between their neighbours", () => {
+    const path = connectorPath({ x: 0, y: 0 }, { x: 16, y: 100 }, "elbow", "e", "n");
+    expect(path).toEqual([{ x: 0, y: 0 }, { x: 16, y: 0 }, { x: 16, y: 100 }]);
+    // Leaves upward out of a node on a lower row, never back through it.
+    const up = connectorPath({ x: 0, y: 100 }, { x: 300, y: 0 }, "elbow", "n", "n");
+    expect(up[1].x).toBe(0);
+    expect(up[1].y).toBeLessThan(100);
+    for (let i = 1; i < up.length; i++) expect(up[i].x === up[i - 1].x || up[i].y === up[i - 1].y).toBe(true);
   });
 
   it("curves connectors out of and into the sides they attach to", () => {

@@ -157,7 +157,8 @@ function primaryRole(category: EventCategory, action: string, sent: boolean, rec
   return "SIGNER";
 }
 
-const SUPPORTING = new Set<FlowRole | undefined>(["rent", "settlement"]);
+/** Movements that are evidence, not relationships: they never make a participant. */
+const NOT_PARTIES = new Set<FlowRole | undefined>(["rent", "settlement"]);
 
 function participantsOf(
   ctx: TransactionContext,
@@ -173,7 +174,7 @@ function participantsOf(
   // The side the reading was taken from; the fee payer unless the interpreter names someone else.
   const primary = actor ?? feePayer;
   // Rent and settlement movements are evidence, not relationships.
-  const flows = allFlows.filter((f) => !SUPPORTING.has(f.role));
+  const flows = allFlows.filter((f) => !NOT_PARTIES.has(f.role));
   const out: Participant[] = [];
   const add = (address: string | null, role: ParticipantRole) => {
     if (!address || infrastructure.has(address) || out.some((p) => p.address === address && p.role === role)) return;

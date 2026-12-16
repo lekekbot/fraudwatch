@@ -5,7 +5,7 @@ import { projectEvent } from "@/lib/semantic/projection";
 import type { WalletState } from "@/lib/state/reconstruct";
 import { describeAction, type EffectSummary } from "@/lib/state/summarize";
 import type { Flow } from "@/lib/timeline/lanes";
-import { type Assets, assetLabel, compactAmount, formatAssetAmount, nftLabel } from "../asset-format";
+import { type Assets, assetLabel, compactAmount, formatAssetAmount, formatUtcDay, nftLabel } from "../asset-format";
 
 /** Card colour, one per broad kind of activity. */
 export type Tone = "send" | "receive" | "swap" | "nft" | "defi" | "bridge" | "burn" | "approval" | "neutral" | "failed";
@@ -73,13 +73,8 @@ const TONE: Partial<Record<EventCategory, Tone>> = {
 /** Movements that say what the event was; fees, rent and routing only support it. */
 const MAIN = new Set<FlowRole | undefined>([undefined, "spent", "received", "payment", "nft", "unidentified"]);
 
-const cardDate = (ms: number) => {
-  const d = new Date(ms);
-  // The year only when it isn't this one, matching the nodes' labels on the canvas.
-  const options: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", timeZone: "UTC" };
-  if (d.getUTCFullYear() !== new Date().getUTCFullYear()) options.year = "numeric";
-  return `${d.toLocaleDateString("en-GB", options)} · ${d.toISOString().slice(11, 16)}`;
-};
+// The same day label as the nodes on the canvas.
+const cardDate = (ms: number) => `${formatUtcDay(ms)} · ${new Date(ms).toISOString().slice(11, 16)}`;
 
 export type EventCard = {
   tone: Tone;

@@ -3,7 +3,7 @@
  * are computed on read from canonical transactions and never stored, so nothing
  * stale can be reused yet; a store for them must check it (see `DERIVED_CACHES`).
  */
-export const SEMANTIC_VERSION = 11;
+export const SEMANTIC_VERSION = 12;
 
 /**
  * Broad kinds of meaningful action. `action` carries the finer meaning (BUY,
@@ -73,9 +73,12 @@ export type SemanticFlow = {
  * rent, unidentified: the payer's other recipients, as the NFT parser names
  * them. nft: the traded asset itself. settlement: whatever else moved
  * balances (escrow and account closures refunding rent), so the flows still
- * add up to the observed changes. Supporting roles never make a participant.
+ * add up to the observed changes. Rent and settlement never make a participant.
  */
 export type FlowRole = "spent" | "received" | "payment" | "royalty" | "marketplace_fee" | "rent" | "unidentified" | "nft" | "settlement";
+
+/** Supporting movements: the payer's other recipients beside the main consideration. Every view tells them apart the same way. */
+export const SUPPORTING_ROLES: ReadonlySet<FlowRole | null | undefined> = new Set<FlowRole>(["royalty", "marketplace_fee", "rent", "unidentified"]);
 
 /**
  * An NFT trade, mint or transfer in one place. Buyer and seller are the

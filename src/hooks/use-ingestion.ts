@@ -100,7 +100,8 @@ export function useIngestion(c: FraudWatchCase) {
         }
         const finishedAt = new Date();
         if (db) await saveIngestionJob(db, config.id, config.range, result, finishedAt).catch(() => {});
-        if (db && usesRpc) await recordRpcResult(db, rpcUrl, true, finishedAt).catch(() => {});
+        // Wallet errors don't throw, so the endpoint worked only if some wallet loaded; a cancelled load says nothing.
+        if (db && usesRpc && !result.cancelled) await recordRpcResult(db, rpcUrl, result.wallets.some((w) => !w.error), finishedAt).catch(() => {});
         if (controller.current === current) {
           setState({ status: "done", result, source: "rpc", lastLoadedAt: finishedAt.toISOString() });
         }

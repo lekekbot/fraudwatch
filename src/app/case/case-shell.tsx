@@ -426,6 +426,11 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     }
     return out;
   }, [observations]);
+  /** Whether a row shows on its wallet's lane under a filter. A decoy's own lane is all decoy activity: the filter takes it out whole. */
+  const passesLane = useCallback(
+    (row: FilterableTx, wallet: string, f: TxFilter = filter) => !(f.hideDecoys && isDecoy(wallet)) && passesFilter(row, f, names.tags, isDecoy),
+    [filter, names.tags, isDecoy],
+  );
   const perWallet = useMemo(() => {
     const out = new Map<
       string,
@@ -438,9 +443,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     >();
     for (const ws of walletStates?.states ?? []) {
       const rows = filterables.get(ws.wallet) ?? [];
-      // A decoy's own lane is all decoy activity: the filter takes it out whole.
-      const decoyLane = filter.hideDecoys && isDecoy(ws.wallet);
-      const passes = rows.map((row) => !decoyLane && passesFilter(row, filter, names.tags, isDecoy));
+      const passes = rows.map((row) => passesLane(row, ws.wallet));
       const why = rows.map((row, i) => (passes[i] ? (reasons.get(row.signature) ?? null) : null));
       const keep = passes.map((p, i) => p && why[i] === null);
       const all = summariesByWallet.get(ws.wallet) ?? [];
@@ -456,7 +459,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
       });
     }
     return out;
-  }, [walletStates, filterables, summariesByWallet, filter, names, reasons, isDecoy]);
+  }, [walletStates, filterables, summariesByWallet, passesLane, reasons]);
   const visible = perWallet.get(selectedWallet);
   const visibleState = visible?.state;
   // Every program the loaded transactions invoked; unknown programs are still infrastructure.
@@ -557,7 +560,8 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
         id: a,
         label: names.of(a),
         detail: [shortenAddress(a, 6), ...(label?.tags ?? [])].join(" · "),
-        keywords: [a, ...(label?.tags ?? []), ...(label?.note ? [label.note] : []), ...(registry.lookup(a) ? [registry.lookup(a)!.protocolName] : [])],
+        // Not the address itself: `id` matches it by prefix, and as a keyword any two characters inside it would match.
+        keywords: [...(label?.tags ?? []), ...(label?.note ? [label.note] : []), ...(registry.lookup(a) ? [registry.lookup(a)!.protocolName] : [])],
       });
     };
     for (const l of labels) addAddress(l.address);
@@ -972,11 +976,12 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     const times = new Map<string, number>();
     for (const wallet of shownLanes) {
       for (const row of filterables.get(wallet) ?? []) {
-        if (!reasons.has(row.signature) && passesFilter(row, undated, names.tags, isDecoy)) times.set(row.signature, row.time);
+        // As the timeline draws it: categories its View settings leave off aren't on it either.
+        if (!reasons.has(row.signature) && passesLane(row, wallet, undated) && !(row.event && timelineHidden.has(row.event.category))) times.set(row.signature, row.time);
       }
     }
     return [...times.values()];
-  }, [filter, shownLanes, filterables, reasons, names, isDecoy]);
+  }, [filter, shownLanes, filterables, reasons, passesLane, timelineHidden]);
   // What the views show right now (every visible lane), once per transaction.
   const shownNow = [...new Set(shownLanes.flatMap((w) => perWallet.get(w)?.state.effects.map((e) => e.signature) ?? []))];
   // What the filters take out of view (not already hidden, and not shown on another lane): the noise when types or assets are unticked.
@@ -985,7 +990,7 @@ function CaseWorkspace({ c, prefs, rpc, rpcKnown }: { c: FraudWatchCase; prefs: 
     const shownSet = new Set(shownNow);
     const out = shownLanes.flatMap((w) =>
       (filterables.get(w) ?? []).filter(
-        (row) => !shownSet.has(row.signature) && !(passesFilter(row, filter, names.tags, isDecoy) && !(filter.hideDecoys && isDecoy(w))) && !reasons.has(row.signature),
+        (row) => !shownSet.has(row.signature) && !passesLane(row, w) && !reasons.has(row.signature),
       ),
     );
     return [...new Set(out.map((row) => row.signature))];

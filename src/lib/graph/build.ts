@@ -2,7 +2,7 @@ import { NATIVE_SOL } from "@/lib/assets/assets";
 import type { Names } from "@/lib/labels/labels";
 import { isDust } from "@/lib/labels/lookalikes";
 import { registry } from "@/lib/protocols/registry";
-import type { EventCategory, FlowRole, SemanticEvent } from "@/lib/semantic/events";
+import { type EventCategory, type SemanticEvent, SUPPORTING_ROLES } from "@/lib/semantic/events";
 import { projectEvent } from "@/lib/semantic/projection";
 import { abs } from "@/lib/solana/amount";
 import type { WalletTransactionEffect } from "@/lib/state/reconstruct";
@@ -345,7 +345,6 @@ export function buildInteractionGraph(
   };
 
   /** NFT legs that stay inside the trade instead of becoming relationships. */
-  const GROUPED = new Set<FlowRole | undefined>(["royalty", "marketplace_fee", "unidentified", "rent"]);
   /**
    * Movements from the wallet's side of its semantic event. Only meaningful legs connect addresses:
    * routing and settlement (pools, vaults, escrows, closures) never do, nor do infrastructure
@@ -366,7 +365,7 @@ export function buildInteractionGraph(
     for (const f of [...projection.outgoing, ...projection.incoming]) {
       if (!f.from || !f.to || f.role === "settlement" || f.role === "spent" || f.role === "received") continue;
       const movement = { from: f.from, to: f.to, assetId: f.assetId, amount: f.amount };
-      if (GROUPED.has(f.role)) {
+      if (SUPPORTING_ROLES.has(f.role)) {
         if (nftParty) groupNftMovement(e, s, nftParty, { ...movement, role: f.role as RecipientRole });
         continue;
       }

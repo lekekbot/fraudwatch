@@ -1,5 +1,5 @@
 import { shortenAddress } from "@/lib/solana/address";
-import type { FlowRole, SemanticEvent, SemanticFlow } from "./events";
+import { type SemanticEvent, type SemanticFlow, SUPPORTING_ROLES } from "./events";
 
 /**
  * Kinds of support behind a reading, never conflated:
@@ -26,7 +26,6 @@ export type ExplainOptions = {
   observations?: readonly string[];
 };
 
-const SUPPORTING = new Set<FlowRole | undefined>(["royalty", "marketplace_fee", "rent", "unidentified", "settlement"]);
 const MAX_FLOWS = 6;
 
 const PATTERN: Partial<Record<SemanticEvent["category"], string>> = {
@@ -57,7 +56,7 @@ export function explainEvent(event: SemanticEvent, o: ExplainOptions): Statement
     if (f.from) return `${o.name(f.from)} gave up ${amount}`;
     return `${o.name(f.to!)} received ${amount}`;
   };
-  const main = event.flows.filter((f) => !SUPPORTING.has(f.role));
+  const main = event.flows.filter((f) => f.role !== "settlement" && !SUPPORTING_ROLES.has(f.role));
   for (const f of main.slice(0, MAX_FLOWS)) add("fact", "met", `${f.source === "compressed_nft" ? "Bubblegum leaf event" : f.source === "core_nft" ? "Metaplex Core transfer" : "Balance change"}: ${flowText(f)}.`);
   if (main.length > MAX_FLOWS) add("fact", "met", `And ${main.length - MAX_FLOWS} more balance changes.`);
   for (const e of event.evidence) {

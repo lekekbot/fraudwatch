@@ -8,6 +8,8 @@
  * preferences existed, so nobody's view changes until they change a setting.
  */
 
+import { LINE_OPTIONS } from "@/lib/trace/presentation";
+
 /** global: one value for every case. case: a global default that a case may override. */
 export type Scope = "global" | "case";
 
@@ -51,10 +53,10 @@ export const SETTINGS = {
   "timeline.nft": { values: ["shown", "hidden"], default: "shown", scope: "case" },
 
   // Lines on every trace, movements and connectors alike; a trace can override each from its menu.
-  "trace.lineRoute": { values: ["straight", "curved", "elbow"], default: "straight", scope: "global" },
-  "trace.lineWidth": { values: ["thin", "normal", "thick"], default: "normal", scope: "global" },
-  "trace.arrowSize": { values: ["small", "medium", "large"], default: "medium", scope: "global" },
-  "trace.lineColor": { values: ["default", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"], default: "default", scope: "global" },
+  "trace.lineRoute": { values: LINE_OPTIONS.route, default: "straight", scope: "global" },
+  "trace.lineWidth": { values: LINE_OPTIONS.width, default: "normal", scope: "global" },
+  "trace.arrowSize": { values: LINE_OPTIONS.arrow, default: "medium", scope: "global" },
+  "trace.lineColor": { values: LINE_OPTIONS.color, default: "default", scope: "global" },
 } as const satisfies Record<string, SettingDef>;
 
 export type SettingKey = keyof typeof SETTINGS;

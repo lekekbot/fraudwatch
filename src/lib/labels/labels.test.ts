@@ -1,10 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { registry } from "@/lib/protocols/registry";
+import { NATIVE_SOL, WRAPPED_SOL_MINT } from "@/lib/assets/assets";
 import { createNames } from "./labels";
+import { isDust } from "./lookalikes";
 
 const A = "dLm61Lvpigiaig9ZHcdh6iE7mFp7WmfqzkFMrDdf5Vo";
 const TWIN = "dLm6yzRBcha48dokvEP9oNyZvFrt7p1syauDeBMf5Vo";
 const label = { caseId: "c", address: A, name: "Suspect", tags: [] };
+
+describe("dust", () => {
+  it("judges wrapped SOL by the SOL floor, as behaviour observations do", () => {
+    expect(isDust(WRAPPED_SOL_MINT, 500_000_000n, 9)).toBe(false);
+    expect(isDust(WRAPPED_SOL_MINT, 5_000_000n, 9)).toBe(true);
+    expect(isDust(NATIVE_SOL, 500_000_000n, 9)).toBe(false);
+  });
+});
 
 describe("name options", () => {
   it("shortens bare addresses to the preferred length, or shows them whole", () => {

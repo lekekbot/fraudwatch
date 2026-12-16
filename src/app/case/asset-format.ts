@@ -58,6 +58,15 @@ export function formatUtcMinute(timestamp: string | number): string {
   return new Date(timestamp).toISOString().slice(0, 16).replace("T", " ");
 }
 
+const dayMonth = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" });
+const dayMonthYear = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+
+/** "3 Mar" in UTC, with the year only when it isn't this one, so current cases stay compact. */
+export function formatUtcDay(date: Date | number): string {
+  const d = new Date(date);
+  return (d.getUTCFullYear() === new Date().getUTCFullYear() ? dayMonth : dayMonthYear).format(d);
+}
+
 /** One NFT's name, or "3 NFTs" for a bundle. */
 export function nftLabel(mints: readonly string[], assets: Assets): string {
   return mints.length === 1 ? assetLabel(mints[0], assets) : `${mints.length} NFTs`;

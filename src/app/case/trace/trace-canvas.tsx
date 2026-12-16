@@ -10,16 +10,16 @@ import { branchDirection, focusPath, type HiddenBranches } from "@/lib/trace/bra
 import { alignDeltas, type AlignMode, boundsOf, boxFrom, distributeDeltas, type Guide, snapToGuides } from "@/lib/trace/canvas-ops";
 import { annotationBox, type Box, connectorPath, connectorPoints, contains, type Font, fontFor, handleAt, LABEL_FONT, MIN_NOTE, MIN_SHAPE, movementPath, nearestSide, pointAlong, projectOnto, resizeBox, HANDLES, type Handle, sidePoint, wrapText } from "@/lib/trace/geometry";
 import type { Names } from "@/lib/labels/labels";
-import { graphWheelAction } from "@/lib/gestures";
 import type { AddressState } from "@/lib/case/address-state";
 import type { BoundaryKind, TraceStep } from "@/lib/trace/model";
+import { SUPPORTING_ROLES } from "@/lib/semantic/events";
 import { ICON_KEYS, ICONS, type IconKey } from "@/lib/trace/icons";
 import { snap, tidyLayout, TRACE_SPACING } from "@/lib/trace/layout";
 import { resolveEnd } from "@/lib/trace/presentation";
-import { COLOR_KEYS, SIDES, type Route, type StrokeWidth, type Side, type Annotation, type AnnotationEnd, type ColorKey, type NodeStyle, type Point, type TraceLines, type TracePresentation } from "@/lib/trace/presentation";
+import { COLOR_KEYS, COLOR_LABELS, SIDES, type Route, type StrokeWidth, type Side, type Annotation, type AnnotationEnd, type ColorKey, type NodeStyle, type Point, type TraceLines, type TracePresentation } from "@/lib/trace/presentation";
 import type { TraceEdge, TraceNode, TraceView } from "@/lib/trace/view";
-import { compactAmount } from "../asset-format";
-import { onThemeChange, readPalette, sizeCanvas } from "../canvas";
+import { compactAmount, formatUtcMinute } from "../asset-format";
+import { graphWheelZoom, onThemeChange, readPalette, sizeCanvas } from "../canvas";
 
 const WIDTH = 168;
 const HEIGHT = 34;
@@ -70,7 +70,6 @@ const TOOLS: { tool: Tool; label: string; icon: typeof SquareIcon; key: string }
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 const Divider = () => <span className="mx-0.5 h-5 w-px bg-border" aria-hidden />;
 
-const SUPPORTING_ROLES = ["royalty", "marketplace_fee", "rent", "unidentified"];
 
 type Palette = Record<"fg" | "muted" | "card" | "warn" | "amber" | "bridge" | "burn" | "defi", string>;
 
@@ -110,8 +109,10 @@ const nodeSize = (node: TraceNode, p: TracePresentation) => {
 /** Line widths in screen pixels, and arrowhead scale, for the trace's line settings. */
 const LINE_PX: Record<TraceLines["width"], number> = { thin: 1, normal: 1.5, thick: 3 };
 const ARROW_SCALE: Record<TraceLines["arrow"], number> = { small: 0.7, medium: 1, large: 1.5 };
-/** The connector width step that matches each trace line width, for the quick toolbar. */
+/** The connector width step each trace line width sizes arrowheads like. */
 const WIDTH_STEP: Record<TraceLines["width"], 1 | 2> = { thin: 1, normal: 1, thick: 2 };
+/** The connector width step that draws exactly as wide as the trace's line width (a step draws at 1.5x); thin has none. */
+const SAME_WIDTH_STEP: Partial<Record<TraceLines["width"], StrokeWidth>> = { normal: 1, thick: 2 };
 
 export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selection, initialTransform, onTransform, view, hidden, onBranchHidden, presentation, lines, steps, names, stateOf, assetText, onMove, onOptions, onSelection, onCandidateDirection, onStartAtNode, onMapWallet, onRemoveEvidence, onAddAnnotation, onUpdateAnnotation, onRemoveAnnotations, onAddAnnotations, onReorder, onNodeStyles }: {
   /** Trace-level controls placed at the start and end of the floating toolbar, and a top-left overlay. */
@@ -268,7 +269,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
   const anchorRef = useRef<{ box: Box; side: AnnotationEnd } | null>(null);
   const stale = new Set(view.issues.filter((i) => i.kind === "stale").map((i) => i.stepId));
   const compact = (text: string) => { const at = text.lastIndexOf(" "); return at < 0 ? compactAmount(text) : `${compactAmount(text.slice(0, at))}${text.slice(at)}`; };
-  const roleOf = (edge: TraceEdge) => { const step = edge.steps.length === 1 ? stepById.get(edge.steps[0]) : null; return step?.kind === "movement" && SUPPORTING_ROLES.includes(step.ref.role ?? "") ? step.ref.role!.replaceAll("_", " ") : null; };
+  const roleOf = (edge: TraceEdge) => { const step = edge.steps.length === 1 ? stepById.get(edge.steps[0]) : null; return step?.kind === "movement" && SUPPORTING_ROLES.has(step.ref.role) ? step.ref.role!.replaceAll("_", " ") : null; };
   /** The chip on a line: how much, at a glance. Times and full precision are in the hover card and inspector. */
   const edgeChip = (edge: TraceEdge) => {
     const amount = edge.totals.length === 1 ? compact(assetText(edge.totals[0].assetId, edge.totals[0].amount)) : `${edge.totals.length} assets`;
@@ -277,7 +278,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
   };
   const edgeLabel = (edge: TraceEdge) => {
     const amount = edge.totals.map((t) => assetText(t.assetId, t.amount)).join(", ");
-    const time = (ms: number | null) => (ms === null ? "time unknown" : `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`);
+    const time = (ms: number | null) => (ms === null ? "time unknown" : `${formatUtcMinute(ms)} UTC`);
     const when = edge.firstTime === edge.lastTime ? time(edge.firstTime) : `${time(edge.firstTime)} → ${time(edge.lastTime)}`;
     return `${edge.steps.length > 1 ? `${edge.steps.length} movements · total ` : ""}${amount} · ${when}${edge.returns ? " · returns toward the seed" : ""}`;
   };
@@ -403,7 +404,7 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
       if (!a || !b || (Math.max(a.x, b.x) < minX - 200 || Math.min(a.x, b.x) > maxX + 200 || Math.max(a.y, b.y) < minY - 100 || Math.min(a.y, b.y) > maxY + 100)) continue;
       const path = movementPath(a, b, nodeSize(nodeById.get(edge.from)!, presentation), nodeSize(nodeById.get(edge.to)!, presentation), lines.route, edge.returns);
       const warn = edge.steps.some((id) => stale.has(id));
-      const supporting = edge.steps.every((id) => { const s = stepById.get(id); return s?.kind === "movement" && SUPPORTING_ROLES.includes(s.ref.role ?? ""); });
+      const supporting = edge.steps.every((id) => { const s = stepById.get(id); return s?.kind === "movement" && SUPPORTING_ROLES.has(s.ref.role); });
       const active = selection.edges.includes(edge.id) || hover === edge.id;
       ctx.globalAlpha = (focus && !focus.edges.has(edge.id) ? 0.2 : 1) * (supporting && !active ? 0.6 : 1);
       ctx.strokeStyle = warn ? palette.warn : active ? palette.fg : lineColor;
@@ -573,14 +574,8 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
     select(canvas).call(behavior).on("dblclick.zoom", null);
     zoomRef.current = behavior;
     select(canvas).call(behavior.transform, transformRef.current);
-    const wheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const action = graphWheelAction(event);
-      if (action.type === "zoom") select(canvas).call(behavior.scaleBy, action.factor, [event.offsetX, event.offsetY]);
-      else select(canvas).call(behavior.translateBy, -action.dx / transformRef.current.k, -action.dy / transformRef.current.k);
-    };
-    canvas.addEventListener("wheel", wheel, { passive: false });
-    return () => { canvas.removeEventListener("wheel", wheel); select(canvas).on(".zoom", null); zoomRef.current = null; };
+    const stopWheel = graphWheelZoom(canvas, () => behavior);
+    return () => { stopWheel(); select(canvas).on(".zoom", null); zoomRef.current = null; };
   }, [requestDraw]);
 
   const world = (event: { clientX: number; clientY: number }): Point => {
@@ -1026,12 +1021,12 @@ export function TraceCanvas({ toolbarStart, toolbarEnd, overlay, onCanvas, selec
         </>}
         {lined.length === chosen.length && <>
           <Divider />
-          <Choice label="Line width" value={sameOr(lined.map((a) => a.strokeWidth ?? (a.kind === "connector" ? WIDTH_STEP[lines.width] : 1)))} options={[[1, <span key="1" className="block h-px w-4 bg-current" />], [2, <span key="2" className="block h-0.5 w-4 bg-current" />], [4, <span key="4" className="block h-1 w-4 bg-current" />]]} onPick={(strokeWidth) => patchAll(() => ({ strokeWidth }))} />
+          <Choice label="Line width" value={sameOr(lined.map((a) => a.strokeWidth ?? (a.kind === "connector" ? SAME_WIDTH_STEP[lines.width] ?? "mixed" : 1)))} options={WIDTH_CHOICES} onPick={(strokeWidth) => patchAll(() => ({ strokeWidth }))} />
         </>}
         {connectors.length === chosen.length && <>
-          <Choice label="Line style" value={sameOr(connectors.map((a) => a.lineStyle ?? "dashed"))} options={[["solid", <span key="s" className="block w-4 border-t-2 border-current" />], ["dashed", <span key="d" className="block w-4 border-t-2 border-dashed border-current" />]]} onPick={(lineStyle) => patchAll(() => ({ lineStyle }))} />
-          <Choice label="Route" value={sameOr(connectors.map((a) => a.route ?? lines.route))} options={[["straight", <SlashIcon key="s" />], ["curved", <SplineIcon key="c" />], ["elbow", <CornerDownRightIcon key="e" />]]} onPick={(route) => patchAll(() => ({ route }))} />
-          <Choice label="Arrowheads" value={sameOr(connectors.map((a) => a.arrow))} options={[["none", <MinusIcon key="n" />], ["end", <MoveRightIcon key="e" />], ["both", <MoveHorizontalIcon key="b" />]]} onPick={(arrow) => patchAll(() => ({ arrow }))} />
+          <Choice label="Line style" value={sameOr(connectors.map((a) => a.lineStyle ?? "dashed"))} options={DASH_CHOICES} onPick={(lineStyle) => patchAll(() => ({ lineStyle }))} />
+          <Choice label="Route" value={sameOr(connectors.map((a) => a.route ?? lines.route))} options={ROUTE_CHOICES} onPick={(route) => patchAll(() => ({ route }))} />
+          <Choice label="Arrowheads" value={sameOr(connectors.map((a) => a.arrow))} options={HEAD_CHOICES} onPick={(arrow) => patchAll(() => ({ arrow }))} />
         </>}
         <Divider />
         <Button variant="ghost" size="icon-sm" aria-label="Duplicate" title="Duplicate (⌘D)" onClick={duplicate}><CopyIcon /></Button>
@@ -1189,7 +1184,7 @@ function Swatches({ value, label, onPick, allowNone }: { value: ColorKey | "none
     </PopoverTrigger>
     <PopoverContent align="center" className="w-auto p-2">
       <div className="grid grid-cols-6 gap-1.5">
-        {[...(allowNone ? ["none" as const] : []), ...COLOR_KEYS].map((key) => <button key={key} type="button" aria-label={key} title={key === "none" ? "No fill" : key[0].toUpperCase() + key.slice(1)} className={`size-6 rounded-full border ${swatch(key)} ${value === key ? "ring-2 ring-ring ring-offset-1 ring-offset-popover" : ""}`} onClick={() => { onPick(key); setOpen(false); }} />)}
+        {[...(allowNone ? ["none" as const] : []), ...COLOR_KEYS].map((key) => <button key={key} type="button" aria-label={key} title={key === "none" ? "No fill" : COLOR_LABELS[key]} className={`size-6 rounded-full border ${swatch(key)} ${value === key ? "ring-2 ring-ring ring-offset-1 ring-offset-popover" : ""}`} onClick={() => { onPick(key); setOpen(false); }} />)}
       </div>
     </PopoverContent>
   </Popover>;
@@ -1201,6 +1196,13 @@ const SWATCH: Record<Exclude<ColorKey, "default">, string> = {
 };
 
 /** A small segmented control for the quick toolbar; shows nothing pressed when the selection is mixed. */
+/** The line choices the quick toolbar and the Arrow menu both offer. */
+const WIDTH_CHOICES: [StrokeWidth, React.ReactNode][] = [[1, <span key="1" className="block h-px w-4 bg-current" />], [2, <span key="2" className="block h-0.5 w-4 bg-current" />], [4, <span key="4" className="block h-1 w-4 bg-current" />]];
+const DASH_CHOICES: ["solid" | "dashed", React.ReactNode][] = [["solid", <span key="s" className="block w-4 border-t-2 border-current" />], ["dashed", <span key="d" className="block w-4 border-t-2 border-dashed border-current" />]];
+const ROUTE_CHOICES: [Route, React.ReactNode][] = [["straight", <SlashIcon key="s" />], ["curved", <SplineIcon key="c" />], ["elbow", <CornerDownRightIcon key="e" />]];
+const END_CHOICES: ["end" | "both", React.ReactNode][] = [["end", <MoveRightIcon key="e" />], ["both", <MoveHorizontalIcon key="b" />]];
+const HEAD_CHOICES: ["none" | "end" | "both", React.ReactNode][] = [["none", <MinusIcon key="n" />], ...END_CHOICES];
+
 function Choice<T extends string | number>({ label, value, options, onPick }: { label: string; value: T | "mixed"; options: [T, React.ReactNode][]; onPick: (value: T) => void }) {
   return <div role="radiogroup" aria-label={label} title={label} className="flex items-center gap-0.5">
     {options.map(([option, content]) => <button key={String(option)} type="button" role="radio" aria-checked={value === option} aria-label={`${label}: ${option}`} className={`flex h-7 min-w-7 items-center justify-center rounded-md px-1 text-xs [&_svg]:size-4 ${value === option ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted"}`} onClick={() => onPick(option)}>{content}</button>)}
@@ -1213,10 +1215,10 @@ function ArrowMenu({ style, route, onChange }: { style: { lineStyle: "solid" | "
   return <Popover>
     <PopoverTrigger className="-ml-1.5 flex h-7 items-center rounded-md px-0.5 text-muted-foreground hover:bg-muted" aria-label="Arrow options" title="Arrow options"><ChevronDownIcon className="size-3" /></PopoverTrigger>
     <PopoverContent align="center" className="grid w-64 gap-2 p-3">
-      {row("Shape", <Choice label="Arrow shape" value={route} options={[["straight", <SlashIcon key="s" />], ["curved", <SplineIcon key="c" />], ["elbow", <CornerDownRightIcon key="e" />]]} onPick={(value) => onChange({ route: value })} />)}
-      {row("Line", <Choice label="Arrow line" value={style.lineStyle} options={[["solid", <span key="s" className="block w-4 border-t-2 border-current" />], ["dashed", <span key="d" className="block w-4 border-t-2 border-dashed border-current" />]]} onPick={(value) => onChange({ lineStyle: value })} />)}
-      {row("Width", <Choice label="Arrow width" value={style.strokeWidth} options={[[1, <span key="1" className="block h-px w-4 bg-current" />], [2, <span key="2" className="block h-0.5 w-4 bg-current" />], [4, <span key="4" className="block h-1 w-4 bg-current" />]]} onPick={(value) => onChange({ strokeWidth: value })} />)}
-      {row("Heads", <Choice label="Arrowheads" value={style.arrow} options={[["end", <MoveRightIcon key="e" />], ["both", <MoveHorizontalIcon key="b" />]]} onPick={(value) => onChange({ arrow: value })} />)}
+      {row("Shape", <Choice label="Arrow shape" value={route} options={ROUTE_CHOICES} onPick={(value) => onChange({ route: value })} />)}
+      {row("Line", <Choice label="Arrow line" value={style.lineStyle} options={DASH_CHOICES} onPick={(value) => onChange({ lineStyle: value })} />)}
+      {row("Width", <Choice label="Arrow width" value={style.strokeWidth} options={WIDTH_CHOICES} onPick={(value) => onChange({ strokeWidth: value })} />)}
+      {row("Heads", <Choice label="Arrowheads" value={style.arrow} options={END_CHOICES} onPick={(value) => onChange({ arrow: value })} />)}
     </PopoverContent>
   </Popover>;
 }

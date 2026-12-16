@@ -14,6 +14,9 @@ export type Point = { x: number; y: number };
 export const COLOR_KEYS = ["default", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"] as const;
 export type ColorKey = (typeof COLOR_KEYS)[number];
 
+/** How each colour is named wherever one is picked. */
+export const COLOR_LABELS: Record<ColorKey, string> = { default: "Default", red: "Red", orange: "Orange", yellow: "Yellow", green: "Green", teal: "Teal", blue: "Blue", purple: "Purple", pink: "Pink", gray: "Grey" };
+
 export const isColorKey = (v: unknown): v is ColorKey => typeof v === "string" && (COLOR_KEYS as readonly string[]).includes(v);
 
 /** `group` and `locked` mean the same as on annotations: a node can be grouped with notes and shapes, and locked in place. */

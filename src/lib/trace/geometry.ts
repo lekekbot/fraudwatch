@@ -113,8 +113,19 @@ export function connectorPath(from: Point, to: Point, route: Route = "straight",
   else if (!a && !b) { const my = (start.y + end.y) / 2; middle = [{ x: start.x, y: my }, { x: end.x, y: my }]; }
   else middle = a ? [{ x: end.x, y: start.y }] : [{ x: start.x, y: end.y }];
   const points = [from, ...(fromSide ? [start] : []), ...middle, ...(toSide ? [end] : []), to];
-  // Drop repeated and collinear points so the line has no zero-length segments.
-  return points.filter((p, i) => i === 0 || i === points.length - 1 || !((Math.abs(p.x - points[i - 1].x) < 0.01 && Math.abs(p.y - points[i - 1].y) < 0.01) || (Math.abs(points[i - 1].x - p.x) < 0.01 && Math.abs(p.x - points[i + 1].x) < 0.01) || (Math.abs(points[i - 1].y - p.y) < 0.01 && Math.abs(p.y - points[i + 1].y) < 0.01)));
+  // Drop repeated points, then points lying straight between their kept neighbours; a U-turn is a bend and stays.
+  const same = (p: Point, q: Point) => Math.abs(p.x - q.x) < 0.01 && Math.abs(p.y - q.y) < 0.01;
+  const unique = points.filter((p, i) => i === 0 || !same(p, points[i - 1]));
+  if (unique.length === 1) unique.push(to);
+  const kept: Point[] = [unique[0]];
+  for (let i = 1; i < unique.length - 1; i++) {
+    const prev = kept[kept.length - 1], p = unique[i], next = unique[i + 1];
+    const cross = (p.x - prev.x) * (next.y - p.y) - (p.y - prev.y) * (next.x - p.x);
+    const dot = (p.x - prev.x) * (next.x - p.x) + (p.y - prev.y) * (next.y - p.y);
+    if (!(Math.abs(cross) < 0.01 && dot > 0)) kept.push(p);
+  }
+  kept.push(unique[unique.length - 1]);
+  return kept;
 }
 
 /**

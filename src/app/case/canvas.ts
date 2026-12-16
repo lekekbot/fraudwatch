@@ -1,6 +1,6 @@
 import { select } from "d3-selection";
 import { type ZoomBehavior, type ZoomTransform, zoom, zoomIdentity, zoomTransform } from "d3-zoom";
-import { wheelAction } from "@/lib/gestures";
+import { graphWheelAction, wheelAction } from "@/lib/gestures";
 
 /** Canvas colours from CSS custom properties on `el`, e.g. `{ fg: "--foreground" }`, so they follow the theme. */
 export function readPalette<K extends string>(el: Element, vars: Record<K, string>): Record<K, string> {
@@ -50,4 +50,27 @@ export function horizontalZoom(canvas: HTMLCanvasElement, maxScale: number, over
       canvas.removeEventListener("wheel", onWheel);
     },
   };
+}
+
+/**
+ * Free 2D zoom's wheel and trackpad gestures (`graphWheelAction`): pinch, or Ctrl/⌘ + wheel, zooms around the
+ * pointer; swipes and the plain wheel pan. `behavior` is read on each event, so it may be attached later.
+ * Returns the remover.
+ */
+export function graphWheelZoom(canvas: HTMLCanvasElement, behavior: () => ZoomBehavior<HTMLCanvasElement, unknown> | null): () => void {
+  const onWheel = (event: WheelEvent) => {
+    const zoomer = behavior();
+    if (!zoomer) return;
+    event.preventDefault();
+    const action = graphWheelAction(event);
+    if (action.type === "zoom") {
+      const rect = canvas.getBoundingClientRect();
+      select(canvas).call(zoomer.scaleBy, action.factor, [event.clientX - rect.left, event.clientY - rect.top]);
+    } else {
+      const k = zoomTransform(canvas).k;
+      select(canvas).call(zoomer.translateBy, -action.dx / k, -action.dy / k);
+    }
+  };
+  canvas.addEventListener("wheel", onWheel, { passive: false });
+  return () => canvas.removeEventListener("wheel", onWheel);
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "./schema.json",
-  "version": 14,
+  "version": 15,
   "protocols": {
     "solana": {
       "name": "Solana",
@@ -587,7 +587,7 @@
         "BANANAjs7FJiPQqJTGFzkZJndT9o7UmKiYYGaJz6frGu": { "role": "program", "label": "Banana Gun Router" }
       }
     },
-    "bitget": {
+    "bitget_wallet": {
       "name": "Bitget Wallet",
       "category": "dex_aggregator",
       "addresses": {

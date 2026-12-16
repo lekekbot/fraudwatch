@@ -66,6 +66,19 @@ describe("interpretTransaction", () => {
     expect(e.evidence).toEqual(expect.arrayContaining([{ kind: "TOKEN_DELTA", account: "ataA", mint: USDC }]));
   });
 
+  it("reads a transfer a relayer paid the fee for as the signer's transfer", () => {
+    const tx = makeTx({
+      native: { Relayer: [SOL, SOL - FEE], A: [SOL, SOL] },
+      tokens: [token("ataA", "A", USDC, 500, 200), token("ataB", "B", USDC, 0, 300)],
+      signers: ["A"],
+      instructions: [ix(TOKEN_PROGRAM, "transferChecked")],
+    });
+    const e = only(interpretTransaction(tx));
+    expect([e.category, e.action, e.confidence]).toEqual(["TRANSFER", "SEND", "HIGH"]);
+    expect(e.flows).toEqual([{ assetId: USDC, amount: "300", from: "A", to: "B", source: "balance" }]);
+    expect(roles(e)).toEqual(["A:SENDER", "B:RECEIVER", "Relayer:SIGNER"]);
+  });
+
   it("reads a failed transaction as FAILED with no flows", () => {
     const tx = makeTx({ native: { A: [SOL, SOL - FEE], B: [SOL, SOL] }, success: false, instructions: [ix(SYSTEM_PROGRAM, "transfer")] });
     const e = only(interpretTransaction(tx));

@@ -14,7 +14,7 @@ import { describeStorageError } from "@/lib/db/db";
 import { getTrace } from "@/lib/db/traces";
 import type { Names } from "@/lib/labels/labels";
 import { buildCasePath } from "@/lib/routing/case-path";
-import { isValidSolanaAddress } from "@/lib/solana/address";
+import { isValidSolanaAddress, shortenAddress } from "@/lib/solana/address";
 import { formatBaseUnits } from "@/lib/solana/amount";
 import { addAddress, addAnnotation, addSteps, removeAddress, removeAnnotations, removeInvalidItems, removeSteps, renameTrace, reorderAnnotation, setCanvasOptions, setLineOptions, setDirection, setNodeStyle, setBranchHidden, setPositions, setScope, setServiceExpanded, updateAnnotation } from "@/lib/trace/edit";
 import { hideBranches } from "@/lib/trace/branches";
@@ -24,7 +24,7 @@ import { annotationBox } from "@/lib/trace/geometry";
 import { autoPlace, TRACE_SPACING } from "@/lib/trace/layout";
 import type { MovementRef, Trace, TraceSeed, TraceStep } from "@/lib/trace/model";
 import type { MovementIndex } from "@/lib/trace/movements";
-import { COLOR_KEYS, LINE_OPTIONS, type Annotation, type ColorKey, type TraceLines } from "@/lib/trace/presentation";
+import { COLOR_KEYS, COLOR_LABELS, LINE_OPTIONS, type Annotation, type ColorKey, type TraceLines } from "@/lib/trace/presentation";
 import { SETTING_COPY } from "@/components/setting-copy";
 import { buildTraceView, type TraceEvidence, type TraceView as TraceViewModel } from "@/lib/trace/view";
 import { assetLabel, type Assets } from "../asset-format";
@@ -143,7 +143,7 @@ export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedR
     return () => window.removeEventListener("keydown", onKey);
   });
   const view = useMemo(() => active ? buildTraceView(active, evidence) : null, [active, evidence]);
-  const missing = useMemo(() => active && view ? autoPlace({ view, spacing: TRACE_SPACING, positions: active.presentation.positions, obstacles: active.presentation.annotations.flatMap((a) => a.kind === "shape" ? [{ x: a.at.x, y: a.at.y, width: a.width, height: a.height }] : a.kind === "note" ? [{ x: a.at.x, y: a.at.y, width: a.width, height: 80 }] : []) }) : {}, [active, view]);
+  const missing = useMemo(() => active && view ? autoPlace({ view, spacing: TRACE_SPACING, positions: active.presentation.positions, obstacles: active.presentation.annotations.flatMap((a) => annotationBox(a) ?? []) }) : {}, [active, view]);
   useEffect(() => {
     if (!active || !Object.keys(missing).length || placementFailed.current) return;
     persist((trace) => setPositions(trace, missing), { record: false });
@@ -163,9 +163,11 @@ export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedR
     const taken = new Set(traces.list.status === "ready" ? traces.list.data.map((t) => t.name) : []);
     let name = imported.name;
     for (let n = 1; taken.has(name); n++) name = `${imported.name.slice(0, 64)} (imported${n > 1 ? ` ${n}` : ""})`;
-    const trace = await traces.create({ name, seed: imported.seed, direction: imported.direction, scope: imported.scope, steps: imported.steps, presentation: imported.presentation });
-    setImporting(null);
-    open(trace.id);
+    try {
+      const trace = await traces.create({ name, seed: imported.seed, direction: imported.direction, scope: imported.scope, steps: imported.steps, addresses: imported.addresses, presentation: imported.presentation });
+      setImporting(null);
+      open(trace.id);
+    } catch (err) { toast.error(err instanceof Error ? err.message : String(err)); }
   };
   const importControls = <>
     <input ref={importRef} type="file" accept="application/json,.json" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void readImport(file); }} />
@@ -286,7 +288,7 @@ export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedR
       </PanelSection>
       <PanelSection title="Style on the canvas" defaultCollapsed>
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <label className="grid gap-1 text-muted-foreground">Colour<select className={SELECT} value={style.color ?? "default"} onChange={(e) => persist((trace) => setNodeStyle(trace, node.id, { ...style, color: e.target.value as ColorKey }))}>{COLOR_KEYS.map((key) => <option key={key} value={key}>{key === "default" ? "Default" : key[0].toUpperCase() + key.slice(1)}</option>)}</select></label>
+          <label className="grid gap-1 text-muted-foreground">Colour<select className={SELECT} value={style.color ?? "default"} onChange={(e) => persist((trace) => setNodeStyle(trace, node.id, { ...style, color: e.target.value as ColorKey }))}>{COLOR_KEYS.map((key) => <option key={key} value={key}>{COLOR_LABELS[key]}</option>)}</select></label>
           <label className="grid gap-1 text-muted-foreground">Size<select className={SELECT} value={style.size ?? "m"} onChange={(e) => persist((trace) => setNodeStyle(trace, node.id, { ...style, size: e.target.value as "s" | "m" | "l" }))}><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></label>
         </div>
         <NoteField key={`${node.id}:${style.note ?? ""}`} label="Note (shown on hover)" value={style.note ?? ""} onCommit={(note) => persist((trace) => setNodeStyle(trace, node.id, { ...style, note }))} />
@@ -300,8 +302,8 @@ export function TraceView({ caseId, traceId, evidence, index, caseRange, loadedR
     inspector = <PanelSection title="Annotation · drawn by you, not evidence">
       <NoteField key={`${annotation.id}:${annotation.kind === "note" ? annotation.text : annotation.label}`} label={annotation.kind === "note" ? "Text" : "Label"} value={annotation.kind === "note" ? annotation.text : annotation.label} onCommit={(text) => persist((trace) => updateAnnotation(trace, annotation.id, annotation.kind === "note" ? { text } : { label: text }))} />
       <div className="grid grid-cols-2 gap-2 text-xs">
-        <label className="grid gap-1 text-muted-foreground">{annotation.kind === "shape" ? "Outline" : "Colour"}<select className={SELECT} value={colour} onChange={(e) => persist((trace) => updateAnnotation(trace, annotation.id, annotation.kind === "shape" ? { stroke: e.target.value as ColorKey } : { color: e.target.value as ColorKey }))}>{COLOR_KEYS.map((key) => <option key={key} value={key}>{key === "default" ? "Default" : key[0].toUpperCase() + key.slice(1)}</option>)}</select></label>
-        {annotation.kind === "shape" && <label className="grid gap-1 text-muted-foreground">Fill<select className={SELECT} value={annotation.fill} onChange={(e) => persist((trace) => updateAnnotation(trace, annotation.id, { fill: e.target.value as ColorKey | "none" }))}><option value="none">None</option>{COLOR_KEYS.map((key) => <option key={key} value={key}>{key === "default" ? "Default" : key[0].toUpperCase() + key.slice(1)}</option>)}</select></label>}
+        <label className="grid gap-1 text-muted-foreground">{annotation.kind === "shape" ? "Outline" : "Colour"}<select className={SELECT} value={colour} onChange={(e) => persist((trace) => updateAnnotation(trace, annotation.id, annotation.kind === "shape" ? { stroke: e.target.value as ColorKey } : { color: e.target.value as ColorKey }))}>{COLOR_KEYS.map((key) => <option key={key} value={key}>{COLOR_LABELS[key]}</option>)}</select></label>
+        {annotation.kind === "shape" && <label className="grid gap-1 text-muted-foreground">Fill<select className={SELECT} value={annotation.fill} onChange={(e) => persist((trace) => updateAnnotation(trace, annotation.id, { fill: e.target.value as ColorKey | "none" }))}><option value="none">None</option>{COLOR_KEYS.map((key) => <option key={key} value={key}>{COLOR_LABELS[key]}</option>)}</select></label>}
         {annotation.kind === "connector" && <label className="grid gap-1 text-muted-foreground">Arrow<select className={SELECT} value={annotation.arrow} onChange={(e) => persist((trace) => updateAnnotation(trace, annotation.id, { arrow: e.target.value as "none" | "end" | "both" }))}><option value="none">None</option><option value="end">End</option><option value="both">Both ends</option></select></label>}
       </div>
       <div className="flex flex-wrap gap-1">
@@ -526,7 +528,7 @@ function AddWallet({ wallets, onTrace, names, onAdd }: { wallets: readonly strin
       {others.length > 0 && <div className="space-y-1 border-t pt-2">
         <p className="text-xs text-muted-foreground">Case wallets</p>
         {others.map((w) => <button key={w} type="button" className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted" onClick={() => add(w)}>
-          <span className="truncate">{names.of(w)}</span><span className="font-mono text-xs text-muted-foreground">{w.slice(0, 4)}…{w.slice(-4)}</span>
+          <span className="truncate">{names.of(w)}</span><span className="font-mono text-xs text-muted-foreground">{shortenAddress(w)}</span>
         </button>)}
       </div>}
       <p className="text-xs text-muted-foreground">It joins the trace unconnected. Select it to add its movements; only those link it to the rest.</p>

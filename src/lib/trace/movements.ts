@@ -1,5 +1,5 @@
 import type { IngestionCoverage } from "@/lib/ingest/ingest";
-import type { SemanticEvent } from "@/lib/semantic/events";
+import { type SemanticEvent, SUPPORTING_ROLES } from "@/lib/semantic/events";
 import type { CanonicalTransaction } from "@/lib/solana/canonical";
 import { compareTransactions } from "@/lib/state/reconstruct";
 import { type Amount, type BoundaryKind, keyedFlows, type MovementKey, type MovementRef, type TraceScope } from "./model";
@@ -26,7 +26,6 @@ export type Classified =
 type Conversion = Extract<Classified, { kind: "conversion" }>;
 type Boundary = Extract<Classified, { kind: "boundary" }>;
 
-const SUPPORTING = new Set(["royalty", "marketplace_fee", "rent", "unidentified"]);
 /** Where value goes into (or comes out of) a position rather than to a wallet. */
 const POSITION_CATEGORIES = new Set(["STAKE", "UNSTAKE", "LENDING", "LIQUIDITY"]);
 
@@ -49,7 +48,7 @@ export function classifyEvent(event: SemanticEvent): Classified[] {
       const side = sided.get(actor) ?? { spent: [], received: [] };
       side[ref.role].push(ref);
       sided.set(actor, side);
-    } else if (ref.from && ref.to) out.push({ kind: "movement", ref, weight: ref.role && SUPPORTING.has(ref.role) ? "supporting" : "primary" });
+    } else if (ref.from && ref.to) out.push({ kind: "movement", ref, weight: SUPPORTING_ROLES.has(ref.role) ? "supporting" : "primary" });
     else if (ref.from && event.category === "BURN") out.push(boundary(ref.from, "left_supply", ref));
     else if (ref.to && ref.role === "nft" && !ref.from && event.category === "NFT_MINT") out.push(boundary(ref.to, "entered_supply", ref));
     else if (ref.from || ref.to) out.push(boundary((ref.from ?? ref.to)!, "ambiguous", ref));
